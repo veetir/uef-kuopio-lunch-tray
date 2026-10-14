@@ -56,24 +56,11 @@ jobs:
         run: cargo build --manifest-path windows-tray/Cargo.toml --release
 
   macos:
-    runs-on: macos-15-intel
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
       - name: Test macOS app
-        run: |
-          xcodebuild \
-            -project macos/CompassLunch.xcodeproj \
-            -scheme CompassLunch \
-            -destination "platform=macOS" \
-            test
-
-  macos-27:
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Test macOS app on macOS 27
         run: |
           xcodebuild \
             -project macos/CompassLunch.xcodeproj \
