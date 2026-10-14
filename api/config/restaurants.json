@@ -1,7 +1,7 @@
 {
-  "revision": "2026-08-02",
-  "cacheRevision": "2026-10-07.1",
-  "cacheFallbackRevisions": ["2026-08-03.1", "2026-07-29.1", "2026-07-28.1", "2026-07-27"],
+  "revision": "2026-10-12",
+  "cacheRevision": "2026-10-12.1",
+  "cacheFallbackRevisions": ["2026-10-07.1", "2026-08-03.1", "2026-07-29.1", "2026-07-28.1", "2026-07-27"],
   "restaurants": [
     {
       "id": "snellmania",
@@ -38,6 +38,15 @@
           "kind": "seasonal",
           "startsOn": "2026-05-08",
           "endsOn": "2026-08-30"
+        },
+        {
+          "kind": "seasonal",
+          "startsOn": "2026-10-12",
+          "endsOn": "2026-10-18",
+          "reason": {
+            "fi": "Syysloma",
+            "en": "Autumn break"
+          }
         }
       ],
       "source": {
@@ -158,6 +167,15 @@
           "kind": "seasonal",
           "startsOn": "2026-05-04",
           "endsOn": "2026-08-16"
+        },
+        {
+          "kind": "seasonal",
+          "startsOn": "2026-10-12",
+          "endsOn": "2026-10-18",
+          "reason": {
+            "fi": "Syysloma",
+            "en": "Autumn break"
+          }
         }
       ],
       "source": {
