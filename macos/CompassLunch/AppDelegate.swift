@@ -12,12 +12,30 @@ struct MenuBarReentryTracker {
         hasLeftMenuBar = false
     }
 
-    mutating func shouldDismiss(cursorIsInMenuBar: Bool) -> Bool {
+    mutating func shouldDismiss(
+        cursorIsInMenuBar: Bool,
+        cursorIsOverStatusItem: Bool = false
+    ) -> Bool {
+        if cursorIsOverStatusItem {
+            return false
+        }
         if cursorIsInMenuBar {
             return hasLeftMenuBar
         }
         hasLeftMenuBar = true
         return false
+    }
+}
+
+struct StatusItemHitTarget {
+    static func contains(
+        _ point: NSPoint,
+        buttonRect: NSRect,
+        windowRect: NSRect?,
+        padding: CGFloat = 2
+    ) -> Bool {
+        let clickRect = windowRect.map(buttonRect.union) ?? buttonRect
+        return clickRect.insetBy(dx: -padding, dy: -padding).contains(point)
     }
 }
 
@@ -58,6 +76,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         self.statusItem = statusItem
+#if MACOS_27_SDK
+        if #available(macOS 27.0, *) {
+            statusItem.expandedInterfaceDelegate = self
+        }
+#endif
         configurePanel()
         installEventMonitors()
         installWorkspaceObservers()
@@ -83,24 +106,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+#if MACOS_27_SDK
+        if #available(macOS 27.0, *) {
+            // AppKit owns the left-click toggle through the expanded-interface
+            // session and calls the delegate methods below to show or hide it.
+            return
+        }
+#endif
+
         if panel.isVisible {
             hidePanel()
         } else {
-            positionPanel(below: button)
-            button.highlight(true)
-            startMenuBarReentryTracking()
-            panel.makeKeyAndOrderFront(nil)
-            Task {
-                await appModel.refreshIfNeeded()
-            }
+            showPanel(below: button)
         }
     }
 
     private func hidePanel() {
+#if MACOS_27_SDK
+        if #available(macOS 27.0, *),
+           let session = statusItem?.expandedInterfaceSession {
+            session.cancel()
+            return
+        }
+#endif
+        hidePanelImmediately()
+    }
+
+    private func hidePanelImmediately() {
         stopMenuBarReentryTracking()
         panel.orderOut(nil)
         statusItem?.button?.highlight(false)
         panelState.isShowingSettings = false
+    }
+
+    private func showPanel(below button: NSStatusBarButton) {
+        positionPanel(below: button)
+        button.highlight(true)
+        startMenuBarReentryTracking()
+        panel.makeKeyAndOrderFront(nil)
+        Task {
+            await appModel.refreshIfNeeded()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -280,7 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.hidePanel()
+                self?.hidePanelForOutsideClick()
             }
         }
     }
@@ -322,7 +368,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handleMenuBarReentry() {
         guard panel.isVisible else { return }
         if menuBarReentryTracker.shouldDismiss(
-            cursorIsInMenuBar: cursorIsInMenuBarArea()
+            cursorIsInMenuBar: cursorIsInMenuBarArea(),
+            cursorIsOverStatusItem: cursorIsOverStatusItem()
         ) {
             hidePanel()
         }
@@ -429,7 +476,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func cursorIsOverStatusItem() -> Bool {
-        statusItemScreenRect()?.insetBy(dx: -2, dy: -2).contains(NSEvent.mouseLocation) ?? false
+        guard let buttonRect = statusItemScreenRect() else { return false }
+        return StatusItemHitTarget.contains(
+            NSEvent.mouseLocation,
+            buttonRect: buttonRect,
+            windowRect: statusItem?.button?.window?.frame
+        )
     }
 
     private func configurePanel() {
@@ -452,6 +504,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.acceptsMouseMovedEvents = true
         panel.level = .popUpMenu
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+        panel.autorecalculatesKeyViewLoop = true
         panel.contentViewController?.view.layoutSubtreeIfNeeded()
     }
 
@@ -494,6 +547,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return window.convertToScreen(buttonRectInWindow)
     }
 }
+
+#if MACOS_27_SDK
+@available(macOS 27.0, *)
+extension AppDelegate: NSStatusItemExpandedInterfaceDelegate {
+    func statusItem(
+        _ statusItem: NSStatusItem,
+        didBegin expandedInterfaceSession: NSStatusItemExpandedInterfaceSession
+    ) {
+        guard let button = statusItem.button else { return }
+        showPanel(below: button)
+    }
+
+    func statusItemDidEndExpandedInterfaceSession(
+        _ statusItem: NSStatusItem,
+        animated: Bool
+    ) {
+        hidePanelImmediately()
+    }
+}
+#endif
 
 private final class LunchPanel: NSPanel {
     override var canBecomeKey: Bool { true }

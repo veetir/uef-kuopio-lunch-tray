@@ -15,7 +15,6 @@ struct MenuPopoverView: View {
     @EnvironmentObject private var appModel: AppModel
     @EnvironmentObject private var panelState: PanelState
     @State private var expandedMealID: String?
-    @State private var isCloseButtonHovered = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,7 +23,7 @@ struct MenuPopoverView: View {
             content
         }
         .frame(width: 440, height: 560)
-        .background(.ultraThickMaterial)
+        .background(LunchTrayPanelBackground(cornerRadius: 12))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .lunchTrayAppearance(accent: appModel.accent)
         .onChange(of: appModel.selectedRestaurantCode) { _ in
@@ -74,7 +73,7 @@ struct MenuPopoverView: View {
                     Image(systemName: "chevron.left")
                         .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(LunchTrayIconButtonStyle())
                 .foregroundStyle(appModel.accent.color)
                 .help(localized("Previous restaurant (←)", "Edellinen ravintola (←)"))
 
@@ -86,7 +85,7 @@ struct MenuPopoverView: View {
                     Image(systemName: "chevron.right")
                         .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(LunchTrayIconButtonStyle())
                 .foregroundStyle(appModel.accent.color)
                 .help(localized("Next restaurant (→)", "Seuraava ravintola (→)"))
 
@@ -97,7 +96,7 @@ struct MenuPopoverView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(LunchTrayIconButtonStyle())
                 .foregroundStyle(appModel.accent.color)
                 .help(localized("Refresh", "Päivitä"))
                 .disabled(
@@ -110,7 +109,7 @@ struct MenuPopoverView: View {
                 } label: {
                     Image(systemName: "arrow.up.right.square")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(LunchTrayIconButtonStyle())
                 .foregroundStyle(appModel.accent.color)
                 .help(localized("Restaurant website", "Ravintolan sivu"))
                 .disabled(
@@ -123,7 +122,7 @@ struct MenuPopoverView: View {
                 } label: {
                     Image(systemName: "gearshape")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(LunchTrayIconButtonStyle())
                 .foregroundStyle(appModel.accent.color)
                 .help(localized("Settings", "Asetukset"))
             }
@@ -148,7 +147,7 @@ struct MenuPopoverView: View {
                 } label: {
                     Image(systemName: "gearshape")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(LunchTrayIconButtonStyle())
                 .foregroundStyle(appModel.accent.color)
                 .help(localized("Back to lunch menu", "Takaisin ruokalistaan"))
             }
@@ -159,25 +158,13 @@ struct MenuPopoverView: View {
     }
 
     private var closeButton: some View {
-        Button {
+        NativeWindowCloseButton(
+            accessibilityLabel: localized("Close", "Sulje")
+        ) {
             panelState.dismissPanel()
-        } label: {
-            ZStack {
-                Circle()
-                    .fill(Color(nsColor: .systemRed))
-                    .frame(width: 13, height: 13)
-
-                Image(systemName: "xmark")
-                    .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(Color.black.opacity(0.55))
-                    .opacity(isCloseButtonHovered ? 1 : 0)
-            }
-            .frame(width: 24, height: 24)
         }
-        .buttonStyle(.plain)
-        .onHover { isCloseButtonHovered = $0 }
-        .help(localized("Close", "Sulje"))
-        .accessibilityLabel(localized("Close", "Sulje"))
+        .fixedSize()
+        .frame(width: 24, height: 24)
     }
 
     private var content: some View {
@@ -348,6 +335,48 @@ struct MenuPopoverView: View {
     }
 }
 
+private struct NativeWindowCloseButton: NSViewRepresentable {
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(action: action)
+    }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSWindow.standardWindowButton(
+            .closeButton,
+            for: [.titled, .closable]
+        ) ?? NSButton()
+        configure(button, coordinator: context.coordinator)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+        configure(button, coordinator: context.coordinator)
+    }
+
+    private func configure(_ button: NSButton, coordinator: Coordinator) {
+        button.target = coordinator
+        button.action = #selector(Coordinator.performAction)
+        button.toolTip = accessibilityLabel
+        button.setAccessibilityLabel(accessibilityLabel)
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+        }
+
+        @objc func performAction() {
+            action()
+        }
+    }
+}
+
 struct MenuScrollViewMarker: NSViewRepresentable {
     func makeNSView(context: Context) -> MenuScrollViewMarkerView {
         MenuScrollViewMarkerView()
@@ -491,7 +520,7 @@ private struct MenuGroupView: View {
                                 : "info.circle"
                         )
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(LunchTrayIconButtonStyle())
                     .foregroundStyle(.secondary)
                     .help(
                         localized(
@@ -636,7 +665,7 @@ private struct RecipeDetailView: View {
                             Image(systemName: "plus")
                                 .font(.system(size: 10, weight: .semibold))
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(LunchTrayIconButtonStyle())
                         .help(
                             localized(
                                 "Add ingredient highlight",

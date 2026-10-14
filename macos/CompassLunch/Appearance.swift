@@ -40,6 +40,69 @@ enum AppAppearance {
     static let preferredColorScheme: ColorScheme? = nil
 }
 
+struct LunchTrayPanelBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        ZStack {
+            if reduceTransparency {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor))
+            } else {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.ultraThickMaterial)
+            }
+
+            if colorSchemeContrast == .increased {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        Color(nsColor: .separatorColor),
+                        lineWidth: 1
+                    )
+            }
+        }
+    }
+}
+
+struct LunchTrayIconButtonStyle: ButtonStyle {
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityShowBorders) private var accessibilityShowBorders
+
+    private var showsBorder: Bool {
+        colorSchemeContrast == .increased || accessibilityShowBorders
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: 24, height: 24)
+            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .background {
+                if showsBorder {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                }
+            }
+            .overlay {
+                if showsBorder {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(
+                            Color(nsColor: .separatorColor),
+                            lineWidth: colorSchemeContrast == .increased ? 1.5 : 1
+                        )
+                }
+            }
+            .opacity(
+                isEnabled
+                    ? (configuration.isPressed ? 0.65 : 1)
+                    : 0.35
+            )
+    }
+}
+
 extension View {
     @ViewBuilder
     func lunchTrayAppearance(accent: AppAccent) -> some View {

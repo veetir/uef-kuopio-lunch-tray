@@ -17,6 +17,40 @@ final class CompassParserTests: XCTestCase {
         XCTAssertFalse(tracker.shouldDismiss(cursorIsInMenuBar: true))
     }
 
+    func testMenuBarReentryDoesNotDismissOverOwnStatusItem() {
+        var tracker = MenuBarReentryTracker()
+        tracker.panelOpened()
+
+        XCTAssertFalse(tracker.shouldDismiss(cursorIsInMenuBar: false))
+        XCTAssertFalse(
+            tracker.shouldDismiss(
+                cursorIsInMenuBar: true,
+                cursorIsOverStatusItem: true
+            )
+        )
+        XCTAssertTrue(tracker.shouldDismiss(cursorIsInMenuBar: true))
+    }
+
+    func testStatusItemHitTargetIncludesWindowEdgesAroundSymbolButton() {
+        let buttonRect = NSRect(x: 8, y: 1, width: 16, height: 20)
+        let statusItemWindowRect = NSRect(x: 0, y: 0, width: 32, height: 22)
+
+        XCTAssertTrue(
+            StatusItemHitTarget.contains(
+                NSPoint(x: 2, y: 11),
+                buttonRect: buttonRect,
+                windowRect: statusItemWindowRect
+            )
+        )
+        XCTAssertFalse(
+            StatusItemHitTarget.contains(
+                NSPoint(x: -3, y: 11),
+                buttonRect: buttonRect,
+                windowRect: statusItemWindowRect
+            )
+        )
+    }
+
     @MainActor
     func testSettingsStateObservesIngredientHighlightsAddedFromMenu() {
         let defaults = testDefaults()

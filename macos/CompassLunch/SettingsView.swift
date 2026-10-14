@@ -230,7 +230,7 @@ private struct HighlightEditor: View {
                     } label: {
                         Image(systemName: "minus.circle")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(LunchTrayIconButtonStyle())
                     .help("Remove")
                 }
             }
