@@ -309,11 +309,25 @@ describe("provider normalization", () => {
     expect(parsed.groups[0]?.items.map(item => item.name)).toEqual([
       "Salaatti & AntipastoBuffet",
       "Manzo Stir Fry (Naudan Paistia Stir Fry*perinteinen kiinalainen paistotekniikka)",
-      "Pasta Alla Calabrese (Pastaa Tomaatti-Ndujakastikkeessa) L, Myös",
+      "Pasta Alla Calabrese (Pastaa Tomaatti-Ndujakastikkeessa)",
       "Roomalainen FocacciaPizzaBuffet",
       "RosmariiniPerunoita"
     ]);
   });
+
+  it.each(["L, Myös G", "L , Myös G", "L, myös G", "L, MYÖS G", "L, Myös\u00a0G"])(
+    "parses Sorrento's %s suffix as diet tags",
+    suffix => {
+      const parsed = parseSorrento(
+        `<p>Perjantai 16.10.2026</p><p>Pasta Alla Calabrese ${suffix}</p>`,
+        "fi", "2026-10-16"
+      );
+      expect(parsed.groups[0]?.items[0]).toMatchObject({
+        name: "Pasta Alla Calabrese",
+        tags: ["L", "G"]
+      });
+    }
+  );
 
   it.each([12, 13, 14, 15, 16])("preserves all five dishes for October %s", day => {
     const parsed = parseSorrento(pranzeriaWeek42, "fi", `2026-10-${day}`);

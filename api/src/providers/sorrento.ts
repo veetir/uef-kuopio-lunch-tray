@@ -235,10 +235,9 @@ function isLegend(value: string): boolean {
 function normalizeSorrentoLines(values: string[]): string[] {
   const result: string[] = [];
   for (const raw of values) {
-    const clean = normalizeText(raw).replace(
-      /pyydet(?:t|)äessä\s+G/gi,
-      "G"
-    );
+    const clean = normalizeText(raw)
+      .replace(/pyydet(?:t|)äessä\s+G/gi, "G")
+      .replace(/\bmyös\s+G\s*$/i, "G");
     for (const line of splitFusedItems(clean)) {
       if (line && result[result.length - 1] !== line) result.push(line);
     }
