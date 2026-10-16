@@ -4,6 +4,7 @@ import huomenFixture from "./fixtures/huomen.json";
 import antellRound from "./fixtures/antell-round-friday-snippet.html?raw";
 import antellHours from "./fixtures/antell-hours-snippet.html?raw";
 import huomenHours from "./fixtures/huomen-hours-snippet.html?raw";
+import pranzeriaWeek42 from "./fixtures/pranzeria-week42.html?raw";
 import pranzeria from "./fixtures/pranzeria-snippet.html?raw";
 import snellari from "./fixtures/snellari.rss?raw";
 import snellariNamedEntity from "./fixtures/snellari-named-entity.rss?raw";
@@ -299,6 +300,43 @@ describe("provider normalization", () => {
         item.name.startsWith("Gnocchi Burro")
       )?.tags
     ).toEqual(["V", "G"]);
+  });
+
+  it("stops the final Sorrento day at the menu section without a diet legend", () => {
+    const parsed = parseSorrento(pranzeriaWeek42, "fi", "2026-10-16");
+    expect(parsed.status).toBe("serving");
+    expect(parsed.hours).toBe("10:30–14:00");
+    expect(parsed.groups[0]?.items.map(item => item.name)).toEqual([
+      "Salaatti & AntipastoBuffet",
+      "Manzo Stir Fry (Naudan Paistia Stir Fry*perinteinen kiinalainen paistotekniikka)",
+      "Pasta Alla Calabrese (Pastaa Tomaatti-Ndujakastikkeessa) L, Myös",
+      "Roomalainen FocacciaPizzaBuffet",
+      "RosmariiniPerunoita"
+    ]);
+  });
+
+  it.each([12, 13, 14, 15, 16])("preserves all five dishes for October %s", day => {
+    const parsed = parseSorrento(pranzeriaWeek42, "fi", `2026-10-${day}`);
+    expect(parsed.groups[0]?.items).toHaveLength(5);
+  });
+
+  it("stops at unrelated headings even inside the same section", () => {
+    const parsed = parseSorrento(
+      `<section><h3>Perjantai 16.10.2026</h3><p>Risotto</p>
+       <h2>Tilaisuudet</h2><p>Kahvitarjoilu</p></section>`,
+      "fi", "2026-10-16"
+    );
+    expect(parsed.groups[0]?.items.map(item => item.name)).toEqual(["Risotto"]);
+  });
+
+  it("stops at section boundaries even without a following heading", () => {
+    const parsed = parseSorrento(
+      `<section><p>Perjantai 16.10.2026</p><p>Risotto</p></section>
+       <section><p>Kahvitarjoilu</p></section><footer><p>Sitemap</p></footer>`,
+      "fi", "2026-10-16"
+    );
+    expect(parsed.groups[0]?.items.map(item => item.name)).toEqual(["Risotto"]);
+    expect(parseSorrento(pranzeriaWeek42, "fi", "2026-10-17").groups).toEqual([]);
   });
 
   it("preserves mixed-case Sorrento offer descriptions", () => {

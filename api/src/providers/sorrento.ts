@@ -67,10 +67,16 @@ export function parseSorrento(
   const linesByDate = new Map<string, string[]>();
   let activeDate: string | undefined;
   const blockExpression =
-    /<(?:p|h[1-6]|li)\b[^>]*>([\s\S]*?)<\/(?:p|h[1-6]|li)>/gi;
+    /<\/(?:section|article|main)>|<(p|h[1-6]|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
 
   for (const block of html.matchAll(blockExpression)) {
-    const lines = (block[1] ?? "")
+    // The final day may have no diet legend. Do not let it consume the
+    // next page section (meeting packages, contact details, or the footer).
+    if (!block[1]) {
+      activeDate = undefined;
+      continue;
+    }
+    const lines = (block[2] ?? "")
       .split(/<br\s*\/?>/gi)
       .map(htmlText)
       .filter(Boolean);
@@ -83,7 +89,7 @@ export function parseSorrento(
         if (header.trailing) linesByDate.get(header.date)?.push(header.trailing);
         continue;
       }
-      if (isLegend(line)) {
+      if (/^h[1-6]$/i.test(block[1]) || isLegend(line)) {
         activeDate = undefined;
         continue;
       }
