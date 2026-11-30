@@ -77,6 +77,12 @@ export async function fetchRestaurantMenu(
       date
     );
   }
+  const weeklyClosure =
+    parsed.status === "serving"
+      ? undefined
+      : weeklyClosureForDate(restaurant, language, date);
+  if (weeklyClosure) parsed.status = "closed";
+  const explainedClosure = activeClosure ?? weeklyClosure;
 
   const publicValue = publicRestaurant(restaurant.id);
   if (!publicValue) throw new Error("Restaurant is missing from catalogue");
@@ -91,7 +97,7 @@ export async function fetchRestaurantMenu(
       status: parsed.status,
       ...(parsed.hours ? { hours: parsed.hours } : {})
     },
-    ...(activeClosure ? { closure: activeClosure } : {}),
+    ...(explainedClosure ? { closure: explainedClosure } : {}),
     offers: parsed.offers,
     groups: parsed.groups,
     freshness: {
@@ -218,6 +224,74 @@ export function closureForDate(
     kind: closure.kind,
     startsOn: closure.startsOn,
     endsOn: closure.endsOn,
+    ...(reason ? { reason } : {})
+  };
+}
+
+const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function weekdayOf(date: string): string {
+  return weekdayNames[new Date(`${date}T12:00:00Z`).getUTCDay()] ?? "";
+}
+
+function addDays(date: string, days: number): string {
+  const next = new Date(`${date}T12:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + days);
+  return next.toISOString().slice(0, 10);
+}
+
+// Weekends without lunch: Sundays everywhere, Saturdays everywhere except
+// Snellmania.
+export function isRegularNonServingDate(
+  restaurant: RestaurantConfiguration,
+  date: string
+): boolean {
+  const weekday = weekdayOf(date);
+  return weekday === "Sun" ||
+    (weekday === "Sat" && restaurant.id !== "snellmania");
+}
+
+function isClosedDate(
+  restaurant: RestaurantConfiguration,
+  date: string
+): boolean {
+  return isRegularNonServingDate(restaurant, date) ||
+    restaurant.closedWeekdays?.some(
+      closure => closure.weekday === weekdayOf(date)
+    ) === true ||
+    restaurant.closures.some(
+      closure => closure.startsOn <= date && closure.endsOn >= date
+    );
+}
+
+// A regular weekly closure, reported as an exceptional closure that ends on
+// the last day of the closed stretch it starts (a Friday closure runs over
+// the weekend). Clients show this as "closed until <endsOn>", where endsOn
+// is the last closed day, so existing clients display it correctly.
+export function weeklyClosureForDate(
+  restaurant: RestaurantConfiguration,
+  language: Language,
+  date: string
+): ActiveClosure | undefined {
+  const closure = restaurant.closedWeekdays?.find(
+    candidate => candidate.weekday === weekdayOf(date)
+  );
+  if (!closure) return undefined;
+  let endsOn = date;
+  // Bounded so a misconfigured restaurant that never opens cannot loop.
+  for (let step = 0; step < 366; step += 1) {
+    const next = addDays(endsOn, 1);
+    if (!isClosedDate(restaurant, next)) break;
+    endsOn = next;
+  }
+  const reason =
+    closure.reason?.[language] ??
+    closure.reason?.fi ??
+    closure.reason?.en;
+  return {
+    kind: "exceptional",
+    startsOn: date,
+    endsOn,
     ...(reason ? { reason } : {})
   };
 }

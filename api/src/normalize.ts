@@ -19,21 +19,50 @@ export function normalizeText(value: unknown): string {
     : "";
 }
 
+// HTML 4 Latin-1 entities, in code point order from U+00A0 to U+00FF.
+const LATIN1_ENTITY_NAMES = (
+  "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy " +
+  "reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm " +
+  "raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring " +
+  "AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde " +
+  "Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml " +
+  "Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil " +
+  "egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve " +
+  "oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute " +
+  "thorn yuml"
+).split(" ");
+
+const NAMED_ENTITIES: Record<string, string> = {
+  ...Object.fromEntries(
+    LATIN1_ENTITY_NAMES.map((name, index) => [
+      name,
+      String.fromCodePoint(0xa0 + index)
+    ])
+  ),
+  amp: "&",
+  apos: "'",
+  gt: ">",
+  lt: "<",
+  quot: "\"",
+  bull: "•",
+  euro: "€",
+  hellip: "…",
+  ldquo: "“",
+  lsquo: "‘",
+  mdash: "—",
+  minus: "−",
+  ndash: "–",
+  rdquo: "”",
+  rsquo: "’",
+  Scaron: "Š",
+  scaron: "š",
+  trade: "™",
+  Zcaron: "Ž",
+  zcaron: "ž"
+};
+
 export function decodeHtml(value: string): string {
-  const named: Record<string, string> = {
-    Auml: "Ä",
-    Aring: "Å",
-    Ouml: "Ö",
-    amp: "&",
-    apos: "'",
-    auml: "ä",
-    aring: "å",
-    gt: ">",
-    lt: "<",
-    nbsp: " ",
-    ouml: "ö",
-    quot: "\""
-  };
+  const named = NAMED_ENTITIES;
   return value
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1")
     .replace(/&#(\d+);/g, (_, digits: string) =>

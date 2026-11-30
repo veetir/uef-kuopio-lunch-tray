@@ -7,8 +7,24 @@ import type {
 } from "./types";
 
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+const weekdays = new Set(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
 const configuration = rawConfiguration as ApiConfiguration;
 assertValidClosures(configuration.restaurants);
+assertValidWeeklyClosures(configuration.restaurants);
+
+export function assertValidWeeklyClosures(
+  restaurants: Array<Pick<RestaurantConfiguration, "id" | "closedWeekdays">>
+): void {
+  for (const restaurant of restaurants) {
+    const seen = new Set<string>();
+    for (const closure of restaurant.closedWeekdays ?? []) {
+      if (!weekdays.has(closure.weekday) || seen.has(closure.weekday)) {
+        throw new Error(`Invalid closed weekday for ${restaurant.id}`);
+      }
+      seen.add(closure.weekday);
+    }
+  }
+}
 
 export function assertValidClosures(
   restaurants: Array<Pick<RestaurantConfiguration, "id" | "closures">>

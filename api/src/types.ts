@@ -12,6 +12,15 @@ export interface ClosurePeriod {
   reason?: Partial<LocalizedText>;
 }
 
+export type Weekday = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
+
+// A weekday on which the restaurant is regularly closed. It only explains a
+// missing menu: the menu is still fetched, and a published menu wins.
+export interface WeeklyClosure {
+  weekday: Weekday;
+  reason?: Partial<LocalizedText>;
+}
+
 export interface PublicRestaurant {
   id: string;
   order: number;
@@ -37,6 +46,7 @@ export type SourceConfiguration =
 
 export interface RestaurantConfiguration extends PublicRestaurant {
   source: SourceConfiguration;
+  closedWeekdays?: WeeklyClosure[];
   offerOverrides?: OfferOverride[];
 }
 

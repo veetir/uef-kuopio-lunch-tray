@@ -7,6 +7,8 @@ import {
 } from "./catalog";
 import {
   closureForDate,
+  isRegularNonServingDate,
+  weeklyClosureForDate,
   fetchRestaurantMenu,
   helsinkiDate,
   knownNonServingMenu,
@@ -63,7 +65,10 @@ const jsonHeaders = {
   "Content-Type": "application/json; charset=utf-8"
 };
 
-const noMenuRetryMilliseconds = 30 * 60 * 1000;
+// A restaurant's own slot comes round once an hour, but a menu that was
+// still missing is retried in every run once this long has passed, so a
+// late publication (often on Monday mornings) shows up within minutes.
+const noMenuRetryMilliseconds = 10 * 60 * 1000;
 const cacheExpirationSeconds = 7 * 24 * 60 * 60;
 const refreshStartMinutes = 0;
 const refreshEndMinutes = 15 * 60;
@@ -385,6 +390,12 @@ export function shouldRefreshCachedMenu(
 ): boolean {
   if (menu.freshness.isStale) return true;
   if (menu.service.status === "serving") {
+    // Antell's lunch hours and recipe details come from a second page. When
+    // that fetch fails, the menu is stored without both, so retry it like a
+    // missing menu until the hours are there.
+    if (restaurant && lacksAntellHoursPage(menu, restaurant)) {
+      return retryIsDue(menu, now);
+    }
     if (restaurant?.source.type !== "compass") return false;
     const fetchedAt = new Date(menu.freshness.fetchedAt);
     if (!Number.isFinite(fetchedAt.getTime())) return true;
@@ -405,11 +416,31 @@ export function shouldRefreshCachedMenu(
         menu.date
       )
     ) {
-      return true;
+      // A weekly closure only explains a missing menu, so keep retrying
+      // like a missing menu in case one is published after all.
+      if (!weeklyClosureForDate(restaurant, menu.requestedLanguage, menu.date)) {
+        return true;
+      }
+    } else {
+      return false;
     }
-    return false;
   }
   if (menu.service.status === "unknown") return true;
+  return retryIsDue(menu, now);
+}
+
+function lacksAntellHoursPage(
+  menu: RestaurantMenu,
+  restaurant: RestaurantConfiguration
+): boolean {
+  return (
+    restaurant.source.type === "antell" &&
+    menu.service.status === "serving" &&
+    !menu.service.hours
+  );
+}
+
+function retryIsDue(menu: RestaurantMenu, now: Date): boolean {
   const fetchedAt = Date.parse(menu.freshness.fetchedAt);
   return (
     !Number.isFinite(fetchedAt) ||
@@ -635,30 +666,35 @@ function helsinkiMinutes(now: Date): number {
   return hour * 60 + minute;
 }
 
-function helsinkiWeekday(now: Date): string {
-  return new Intl.DateTimeFormat("en-US", {
-    weekday: "short",
-    timeZone: "Europe/Helsinki"
-  }).format(now);
-}
-
 export async function scheduledRefresh(
   event: ScheduledController,
   env: Env
 ): Promise<void> {
   if (env.ENVIRONMENT !== "production") return;
   const now = new Date(event.scheduledTime);
-  const selected = scheduledRestaurants(now);
+  const selected = new Set(scheduledRestaurants(now).map(r => r.id));
   const date = helsinkiDate(now);
 
   await Promise.allSettled(
-    selected.flatMap(restaurant =>
+    scheduledCandidates(now).flatMap(restaurant =>
       [...new Set(restaurant.languages)].map(async language => {
+        const inSlot = selected.has(restaurant.id);
         const cached = await readCachedMenu(
           env.MENU_CACHE,
           menuCacheKey(restaurant.id, language, date)
         );
-        if (cached && !shouldRefreshCachedMenu(cached, now, restaurant)) return;
+        if (inSlot) {
+          if (cached && !shouldRefreshCachedMenu(cached, now, restaurant)) return;
+        } else if (
+          // Outside its slot, a restaurant is only fetched to catch a menu
+          // that was missing, or incomplete, when it was last checked.
+          !cached ||
+          (cached.service.status !== "noMenu" &&
+            !lacksAntellHoursPage(cached, restaurant)) ||
+          !shouldRefreshCachedMenu(cached, now, restaurant)
+        ) {
+          return;
+        }
         await refreshMenu(env.MENU_CACHE, restaurant, language, date);
       })
     )
@@ -668,14 +704,16 @@ export async function scheduledRefresh(
   }
 }
 
+// Days the scheduled refresh skips without fetching. Weekly closures from
+// config are deliberately not included: those days are still fetched, and
+// only an empty fetch result is reported as a weekly closure.
 function isScheduledNonServingDay(
   restaurant: RestaurantConfiguration,
   now: Date
 ): boolean {
-  const weekday = helsinkiWeekday(now);
-  return weekday === "Sun" ||
-    (weekday === "Sat" && restaurant.id !== "snellmania");
+  return isRegularNonServingDate(restaurant, helsinkiDate(now));
 }
+
 
 function missingMenuForSchedule(
   restaurant: RestaurantConfiguration,
@@ -700,6 +738,18 @@ export function scheduledRestaurants(
   const restaurant = restaurants[slot % restaurants.length];
   if (restaurant && isScheduledNonServingDay(restaurant, now)) return [];
   return restaurant ? [restaurant] : [];
+}
+
+// Every restaurant a scheduled run looks at: the one whose slot it is, plus
+// any other that may still have to catch up on a missing menu.
+export function scheduledCandidates(
+  now: Date
+): ReturnType<typeof restaurantConfigurations> {
+  const minutes = helsinkiMinutes(now);
+  if (minutes < refreshStartMinutes || minutes >= refreshEndMinutes) return [];
+  return restaurantConfigurations().filter(
+    restaurant => !isScheduledNonServingDay(restaurant, now)
+  );
 }
 
 export default {

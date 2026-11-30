@@ -487,7 +487,28 @@ describe("service states", () => {
     ).toBe(false);
   });
 
-  it("retries an unpublished menu after thirty minutes", () => {
+  it("retries an Antell menu that came without its hours page", () => {
+    const restaurant = restaurantConfiguration("antell-round");
+    expect(restaurant).toBeDefined();
+    if (!restaurant) return;
+    const menu = {
+      ...(contractMenu as RestaurantMenu),
+      service: { status: "serving" as const },
+      freshness: {
+        fetchedAt: "2026-07-24T08:00:00.000Z",
+        isStale: false
+      }
+    };
+
+    expect(
+      shouldRefreshCachedMenu(menu, new Date("2026-07-24T08:09:59.999Z"), restaurant)
+    ).toBe(false);
+    expect(
+      shouldRefreshCachedMenu(menu, new Date("2026-07-24T08:10:00.000Z"), restaurant)
+    ).toBe(true);
+  });
+
+  it("retries an unpublished menu after ten minutes", () => {
     const menu = {
       ...(contractMenu as RestaurantMenu),
       service: { status: "noMenu" as const },
@@ -500,10 +521,10 @@ describe("service states", () => {
     };
 
     expect(
-      shouldRefreshCachedMenu(menu, new Date("2026-07-24T08:29:59.999Z"))
+      shouldRefreshCachedMenu(menu, new Date("2026-07-24T08:09:59.999Z"))
     ).toBe(false);
     expect(
-      shouldRefreshCachedMenu(menu, new Date("2026-07-24T08:30:00.000Z"))
+      shouldRefreshCachedMenu(menu, new Date("2026-07-24T08:10:00.000Z"))
     ).toBe(true);
   });
 
@@ -681,6 +702,87 @@ describe("service states", () => {
       }
     );
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("retries missing menus outside their slot but leaves served ones", async () => {
+    // 10:00 Helsinki on a Friday: Snellmania's slot.
+    const now = Date.parse("2026-07-24T07:00:00.000Z");
+    const cache = new MemoryKv();
+    const cached = (id: string, status: "noMenu" | "serving", fetchedAt: string) => {
+      for (const language of ["fi", "en"] as const) {
+        cache.values.set(
+          menuCacheKey(id, language, "2026-07-24"),
+          JSON.stringify({
+            ...(contractMenu as RestaurantMenu),
+            restaurant: { ...contractMenu.restaurant, id },
+            requestedLanguage: language,
+            contentLanguage: language,
+            service: { status },
+            ...(status === "noMenu" ? { offers: [], groups: [] } : {}),
+            freshness: { fetchedAt, isStale: false }
+          })
+        );
+      }
+    };
+    cached("snellmania", "serving", "2026-07-24T06:00:00.000Z");
+    cached("tietoteknia", "noMenu", "2026-07-24T06:48:00.000Z");
+    cached("canthia", "noMenu", "2026-07-24T06:55:00.000Z");
+    cached("mediteknia", "serving", "2026-07-24T06:00:00.000Z");
+    const fetcher = vi.fn().mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("fetch", fetcher);
+
+    await scheduledRefresh(
+      { scheduledTime: now } as ScheduledController,
+      {
+        ENVIRONMENT: "production",
+        MENU_CACHE: cache as unknown as KVNamespace
+      }
+    );
+
+    const fetched = fetcher.mock.calls.map(([url]) => String(url));
+    // Tietoteknia was checked twelve minutes ago and is retried; Canthia
+    // was checked five minutes ago, and served menus wait for their slot.
+    expect(fetched).toHaveLength(2);
+    expect(fetched.every(url => url.includes("costNumber=0439"))).toBe(true);
+  });
+
+  it("retries an Antell menu stored without its hours outside its slot", async () => {
+    // 09:00 Helsinki on a Thursday in term time: Snellmania's slot.
+    const now = Date.parse("2026-11-26T07:00:00.000Z");
+    const cache = new MemoryKv();
+    for (const [id, hours] of [["antell-round", undefined], ["antell-highway", "10:30–13:00"]] as const) {
+      for (const language of ["fi", "en"] as const) {
+        cache.values.set(
+          menuCacheKey(id, language, "2026-11-26"),
+          JSON.stringify({
+            ...(contractMenu as RestaurantMenu),
+            restaurant: { ...contractMenu.restaurant, id },
+            requestedLanguage: language,
+            contentLanguage: language,
+            date: "2026-11-26",
+            service: hours ? { status: "serving", hours } : { status: "serving" },
+            freshness: { fetchedAt: "2026-11-25T22:30:00.000Z", isStale: false }
+          })
+        );
+      }
+    }
+    const fetcher = vi.fn().mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("fetch", fetcher);
+
+    await scheduledRefresh(
+      { scheduledTime: now } as ScheduledController,
+      {
+        ENVIRONMENT: "production",
+        MENU_CACHE: cache as unknown as KVNamespace
+      }
+    );
+
+    const antell = fetcher.mock.calls
+      .map(([url]) => String(url))
+      .filter(url => url.includes("antell.fi"));
+    // Round lacks its hours and is fetched again; Highway is complete.
+    expect(antell.length).toBeGreaterThan(0);
+    expect(antell.every(url => url.includes("/round/"))).toBe(true);
   });
 
   it("cycles through every restaurant once per hour from midnight", () => {

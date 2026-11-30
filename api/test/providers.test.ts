@@ -17,6 +17,7 @@ import {
   parseCompassRecipe
 } from "../src/providers/compass";
 import { parseHuomen } from "../src/providers/huomen";
+import { decodeHtml, htmlText } from "../src/normalize";
 import { parseCompassRss } from "../src/providers/rss";
 import { parseSorrento } from "../src/providers/sorrento";
 import {
@@ -37,6 +38,20 @@ describe("v1 menu contract", () => {
 });
 
 describe("provider normalization", () => {
+  it("decodes named HTML entities beyond the Finnish letters", () => {
+    // The Compass RSS feed escapes HTML twice, so the raw feed contains
+    // "Gold&amp;amp;Green&amp;reg;" and only the second pass yields "®".
+    expect(
+      htmlText(
+        decodeHtml("&lt;p&gt;Gold&amp;amp;Green&amp;reg;-suikaleita&lt;/p&gt;")
+      )
+    ).toBe("Gold&Green®-suikaleita");
+    expect(decodeHtml("Cr&egrave;me br&ucirc;l&eacute;e &ndash; 3&euro; &trade;"))
+      .toBe("Crème brûlée – 3€ ™");
+    expect(decodeHtml("&Auml;&aring;&Ouml;&nbsp;&unknownentity;"))
+      .toBe("ÄåÖ\u00a0&unknownentity;");
+  });
+
   it("identifies every upstream request", async () => {
     const baseFetch = vi.fn(async (
       _input: RequestInfo | URL,
@@ -328,6 +343,43 @@ describe("provider normalization", () => {
       });
     }
   );
+
+  it("cleans up Sorrento's notes and a missing closing parenthesis", () => {
+    const html =
+      `<p>Maanantai 23.11.2026</p><p>Salaatti &amp; antipastobuffet</p>` +
+      `<p>Ravioli al gorgonzola (Tuoretta raviolipastaa gorgonzolakastikkeella) V,` +
+      `<span class="Apple-converted-space">  </span>Myös G ` +
+      `<span class="Apple-converted-space">    </span><b>*PASTA LIVE` +
+      `<span class="Apple-converted-space"> </span></b><b></b></p>` +
+      `<p>Roomalainen pinsabuffet</p>` +
+      `<p>Perjantai 27.11.2026</p>` +
+      `<p>Pasta alla crema di salmone (Pastaa savulohicremella) L , Myös G</p>` +
+      `<p><b>*PASTA LIVE<span class="Apple-converted-space"> </span></b> ` +
+      `<span class="Apple-converted-space"> </span></p>` +
+      `<p>UUTUUS!</p><p>Roomalainen pinsabuffet</p>` +
+      `<p>Torstai 26.11.2026</p>` +
+      `<p>Pollo al curry (Paistettua kananleikettä currykastikkeella G, L</p>`;
+
+    expect(parseSorrento(html, "fi", "2026-11-23").groups[0]?.items).toEqual([
+      { id: "item-1", name: "Salaatti & antipastobuffet" },
+      {
+        id: "item-2",
+        name: "Ravioli al gorgonzola (Tuoretta raviolipastaa gorgonzolakastikkeella)",
+        tags: ["V", "G"]
+      },
+      { id: "item-3", name: "Roomalainen pinsabuffet" }
+    ]);
+    expect(
+      parseSorrento(html, "fi", "2026-11-27").groups[0]?.items.map(item => item.name)
+    ).toEqual([
+      "Pasta alla crema di salmone (Pastaa savulohicremella)",
+      "Roomalainen pinsabuffet"
+    ]);
+    expect(parseSorrento(html, "fi", "2026-11-26").groups[0]?.items[0]).toMatchObject({
+      name: "Pollo al curry (Paistettua kananleikettä currykastikkeella)",
+      tags: ["G", "L"]
+    });
+  });
 
   it.each([12, 13, 14, 15, 16])("preserves all five dishes for October %s", day => {
     const parsed = parseSorrento(pranzeriaWeek42, "fi", `2026-10-${day}`);

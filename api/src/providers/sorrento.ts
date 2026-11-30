@@ -232,17 +232,43 @@ function isLegend(value: string): boolean {
   );
 }
 
+// Sorrento adds notes to the menu now and then, in capitals and usually
+// starred: "... V, Myös G *PASTA LIVE", or "*PASTA LIVE" on a line of its
+// own. A starred note runs to the end of the line and has no lowercase
+// letters; a star followed by ordinary text ("Stir Fry*perinteinen ...")
+// belongs to the dish and stays.
+const trailingNote = /\s*\*+[^*\p{Ll}]*$/u;
+
+/** A line that is only a note: capitals with a real word, no dish text. */
+function isNote(value: string): boolean {
+  return !/\p{Ll}/u.test(value) && /\p{Lu}{3,}/u.test(value);
+}
+
 function normalizeSorrentoLines(values: string[]): string[] {
   const result: string[] = [];
   for (const raw of values) {
-    const clean = normalizeText(raw)
+    const clean = normalizeText(normalizeText(raw).replace(trailingNote, ""))
       .replace(/pyydet(?:t|)äessä\s+G/gi, "G")
-      .replace(/\bmyös\s+G\s*$/i, "G");
-    for (const line of splitFusedItems(clean)) {
+      .replace(/\bmyös\s+G\b/gi, "G");
+    if (!clean || isNote(clean)) continue;
+    for (const line of splitFusedItems(clean).map(closeParenthesis)) {
       if (line && result[result.length - 1] !== line) result.push(line);
     }
   }
   return result;
+}
+
+/**
+ * "Pollo al curry (Paistettua kananleikettä currykastikkeella G, L": the
+ * description's closing parenthesis goes missing now and then. Put it back
+ * before the diet tags.
+ */
+function closeParenthesis(value: string): string {
+  const opened = value.split("(").length - value.split(")").length;
+  if (opened !== 1 || !/\([^)]*$/.test(value)) return value;
+  const tags = value.match(/(?:[\s,]+(?:L|G|M|V|VG))+$/);
+  const end = tags?.index ?? value.length;
+  return `${value.slice(0, end).trimEnd()})${value.slice(end)}`;
 }
 
 function splitFusedItems(value: string): string[] {
