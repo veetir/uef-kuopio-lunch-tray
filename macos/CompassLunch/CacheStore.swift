@@ -8,7 +8,9 @@ struct CacheStore {
             ?? fileManager.temporaryDirectory
         self.init(
             directory: base.appendingPathComponent(
-                "CompassLunch",
+                // Mock menus get their own folder so they never replace
+                // real cached menus.
+                MockMenus.isEnabled ? "CompassLunch-Mock" : "CompassLunch",
                 isDirectory: true
             )
         )

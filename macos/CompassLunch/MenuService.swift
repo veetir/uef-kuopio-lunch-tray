@@ -180,6 +180,12 @@ struct MenuService {
         _ url: URL,
         cachePolicy: URLRequest.CachePolicy
     ) async throws -> Data {
+        if MockMenus.isEnabled {
+            guard let data = MockMenus.response(for: url) else {
+                throw MenuServiceError.invalidResponse
+            }
+            return data
+        }
         var request = URLRequest(url: url)
         request.timeoutInterval = 10
         request.cachePolicy = cachePolicy

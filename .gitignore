@@ -5,3 +5,7 @@ macos/DerivedData/
 api/node_modules/
 api/.wrangler/
 api/coverage/
+ios/build/
+ios/DerivedData/
+xcuserdata/
+.DS_Store

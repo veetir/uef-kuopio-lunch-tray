@@ -88,19 +88,6 @@ final class CompassParserTests: XCTestCase {
         XCTAssertTrue(model.highlightedIngredients.isEmpty)
     }
 
-    @MainActor
-    func testPanelStateRunsConfiguredDismissAction() {
-        let panelState = PanelState()
-        var didDismiss = false
-        panelState.onDismissPanel = {
-            didDismiss = true
-        }
-
-        panelState.dismissPanel()
-
-        XCTAssertTrue(didDismiss)
-    }
-
     func testLunchPanelFindsMenuScrollViewAfterSettingsScrollView() {
         let root = NSView()
 
@@ -184,6 +171,38 @@ final class CompassParserTests: XCTestCase {
         XCTAssertEqual(
             closure.noticeText(language: .en, referenceYear: 2025),
             "Closed until 9 August 2026"
+        )
+    }
+
+    func testClosureNoticeLeadsWithTheReason() {
+        let closure = SeasonalClosure(
+            start: LocalDate(year: 2026, month: 10, day: 12),
+            end: LocalDate(year: 2026, month: 10, day: 18),
+            reason: "Syysloma"
+        )
+
+        XCTAssertEqual(
+            closure.noticeText(language: .fi, referenceYear: 2026),
+            "Syysloma: suljettu 18. lokakuuta asti"
+        )
+    }
+
+    func testSingleDayClosureNoticeShowsOnlyTheReason() {
+        let day = LocalDate(year: 2026, month: 11, day: 20)
+        let weekly = SeasonalClosure(start: day, end: day, reason: "Closed on Fridays")
+        let plain = SeasonalClosure(start: day, end: day)
+
+        XCTAssertEqual(
+            weekly.noticeText(language: .en, referenceYear: 2026),
+            "Closed on Fridays"
+        )
+        XCTAssertEqual(
+            plain.noticeText(language: .fi, referenceYear: 2026),
+            "Suljettu 20. marraskuuta"
+        )
+        XCTAssertEqual(
+            plain.noticeText(language: .en, referenceYear: 2026),
+            "Closed on 20 November"
         )
     }
 

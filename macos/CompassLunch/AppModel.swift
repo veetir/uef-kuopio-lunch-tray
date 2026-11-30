@@ -16,12 +16,24 @@ final class SystemLoginItemService: LoginItemService {
         service.status
     }
 
+    // Debug builds never touch the login item. They share the release
+    // app's bundle ID, so registering one would point the login item at a
+    // build folder that macOS empties on restart, and the app would then
+    // not open at login.
     func register() throws {
+        #if DEBUG
+        NSLog("Debug build: not registering the login item")
+        #else
         try service.register()
+        #endif
     }
 
     func unregister() throws {
+        #if DEBUG
+        NSLog("Debug build: not unregistering the login item")
+        #else
         try service.unregister()
+        #endif
     }
 
     func openSystemSettings() {
@@ -44,6 +56,8 @@ enum MenuPreloadPolicy {
         now: Date,
         calendar: Calendar = helsinkiCalendar
     ) -> Bool {
+        // Mock menus exist for every day, including weekends.
+        if MockMenus.isEnabled { return true }
         let components = calendar.dateComponents([.weekday, .hour], from: now)
         guard (components.hour ?? cutoffHour) < cutoffHour else { return false }
         switch components.weekday {
@@ -121,6 +135,7 @@ final class AppModel: ObservableObject {
             preloadGeneration &+= 1
             selectionDidChange()
             Task {
+                await prepareMissingMenus()
                 await prepareMenusInBackground()
             }
         }
@@ -172,8 +187,21 @@ final class AppModel: ObservableObject {
         didSet { defaults.set(lunchLayout.rawValue, forKey: Keys.lunchLayout) }
     }
 
+    @Published var hoursFormat: HoursFormat {
+        didSet { defaults.set(hoursFormat.rawValue, forKey: Keys.hoursFormat) }
+    }
+
     @Published var accent: AppAccent {
         didSet { defaults.set(accent.rawValue, forKey: Keys.accent) }
+    }
+
+    @Published var highlightColor: HighlightColor {
+        didSet { defaults.set(highlightColor.rawValue, forKey: Keys.highlightColor) }
+    }
+
+    // False until the first-launch setup in the panel is finished.
+    @Published var hasCompletedSetup: Bool {
+        didSet { defaults.set(hasCompletedSetup, forKey: Keys.hasCompletedSetup) }
     }
 
     @Published private(set) var launchAtLogin = false
@@ -199,6 +227,8 @@ final class AppModel: ObservableObject {
     private var refreshTask: Task<Void, Never>?
     private var refreshGeneration = 0
     private var isPreloading = false
+    private var isFetchingMissingMenus = false
+    private var lastMissingMenusFetch: [AppLanguage: Date] = [:]
     private var preloadGeneration = 0
     private var preloadAttempts: [String: BackgroundPreloadAttempt] = [:]
     private var lastManualRefresh: Date?
@@ -254,14 +284,26 @@ final class AppModel: ObservableObject {
         lunchLayout = LunchLayout(
             rawValue: defaults.string(forKey: Keys.lunchLayout) ?? ""
         ) ?? .standard
+        hoursFormat = HoursFormat(
+            rawValue: defaults.string(forKey: Keys.hoursFormat) ?? ""
+        ) ?? .range
         accent = AppAccent(
             rawValue: defaults.string(forKey: Keys.accent) ?? ""
         ) ?? .system
+        highlightColor = HighlightColor(
+            rawValue: defaults.string(forKey: Keys.highlightColor) ?? ""
+        ) ?? .red
         highlightedMeals = defaults.stringArray(forKey: Keys.highlightedMeals) ?? []
+        // Installs from before the setup existed have already chosen their
+        // settings; the launch-at-login flag is set on every earlier launch.
+        hasCompletedSetup = defaults.object(forKey: Keys.hasCompletedSetup) as? Bool
+            ?? (defaults.object(forKey: Keys.launchAtLoginConfigured) != nil)
         highlightedIngredients =
             defaults.stringArray(forKey: Keys.highlightedIngredients) ?? []
         defaults.set(selectedRestaurantCode, forKey: Keys.restaurant)
-        preloadAttempts = Self.decode(
+        // Mock menus keep their fetch attempts in memory only, so a test run
+        // neither skips fetching nor uses up the real app's attempts.
+        preloadAttempts = MockMenus.isEnabled ? [:] : Self.decode(
             [String: BackgroundPreloadAttempt].self,
             from: defaults.data(forKey: Keys.preloadAttempts)
         ) ?? [:]
@@ -399,6 +441,53 @@ final class AppModel: ObservableObject {
         }
         refreshTask = task
         await task.value
+    }
+
+    /// Fetches today's menus for every restaurant in one request when any of
+    /// them isn't saved yet in the current language, at any hour. The
+    /// background preload stops at 15:00, so without this, switching
+    /// language in the evening left each restaurant to load on its own as
+    /// it was swiped to.
+    func prepareMissingMenus() async {
+        let now = nowProvider()
+        let requestedLanguage = language
+        let isMissing = restaurants.contains { restaurant in
+            guard let cached = cache.load(
+                restaurantCode: restaurant.id,
+                language: requestedLanguage
+            ) else { return true }
+            return !MenuPreloadPolicy.helsinkiCalendar.isDate(
+                cached.fetchedAt,
+                inSameDayAs: now
+            )
+        }
+        guard isMissing, !isFetchingMissingMenus else { return }
+        // A restaurant the API leaves out would otherwise trigger a fetch
+        // on every panel open.
+        if let last = lastMissingMenusFetch[requestedLanguage],
+           now.timeIntervalSince(last) < 60 {
+            return
+        }
+        lastMissingMenusFetch[requestedLanguage] = now
+        isFetchingMissingMenus = true
+        defer { isFetchingMissingMenus = false }
+
+        guard let daily = try? await service.fetchDailySnapshot(
+            language: requestedLanguage,
+            now: now
+        ), requestedLanguage == language
+        else { return }
+
+        restaurants = daily.restaurants
+        for menu in daily.menus {
+            cache.save(menu)
+        }
+        if let selected = daily.menus.first(where: {
+            $0.restaurantCode == selectedRestaurantCode
+        }) {
+            snapshot = selected
+            errorMessage = nil
+        }
     }
 
     func prepareMenusInBackground() async {
@@ -620,8 +709,11 @@ final class AppModel: ObservableObject {
         TextHighlight.matches(meal, highlights: highlightedMeals)
     }
 
-    func ingredientsAreHighlighted(_ ingredients: String) -> Bool {
-        TextHighlight.matches(ingredients, highlights: highlightedIngredients)
+    /// A dish is tinted when a highlighted ingredient appears in its name
+    /// or, for dishes with details, in its ingredient list.
+    func ingredientsAreHighlighted(name: String, ingredients: String?) -> Bool {
+        TextHighlight.matches(name, highlights: highlightedIngredients)
+            || ingredients.map { TextHighlight.matches($0, highlights: highlightedIngredients) } == true
     }
 
     func hasExactMealHighlight(_ meal: String) -> Bool {
@@ -808,6 +900,7 @@ final class AppModel: ObservableObject {
     }
 
     private func persistPreloadAttempts() {
+        guard !MockMenus.isEnabled else { return }
         defaults.set(
             Self.encode(preloadAttempts),
             forKey: Keys.preloadAttempts
@@ -850,6 +943,9 @@ final class AppModel: ObservableObject {
         static let showCarbonEmissions = "showCarbonEmissions"
         static let lunchLayout = "lunchLayout"
         static let accent = "accent"
+        static let hoursFormat = "hoursFormat"
+        static let highlightColor = "highlightColor"
+        static let hasCompletedSetup = "hasCompletedSetup"
         static let launchAtLoginConfigured = "launchAtLoginConfigured"
         static let highlightedMeals = "highlightedMeals"
         static let highlightedIngredients = "highlightedIngredients"

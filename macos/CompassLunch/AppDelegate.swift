@@ -45,6 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let panelState = PanelState()
     private let settingsState = SettingsState(appModel: .shared)
     private let panel = LunchPanel()
+    // Panel fades: a hide is only completed if no show started meanwhile.
+    private var panelFadeGeneration = 0
+    private var isPanelFadingOut = false
+    private let panelFadeInDuration: TimeInterval = 0.22
+    private let panelFadeOutDuration: TimeInterval = 0.16
     private var statusItem: NSStatusItem?
     private var refreshTimer: Timer?
     private var localEventMonitor: Any?
@@ -76,14 +81,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         self.statusItem = statusItem
-#if MACOS_27_SDK
-        if #available(macOS 27.0, *) {
-            statusItem.expandedInterfaceDelegate = self
-        }
-#endif
         configurePanel()
         installEventMonitors()
         installWorkspaceObservers()
+        if !appModel.hasCompletedSetup {
+            // First launch: open the panel so the setup is seen right away.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, let button = self.statusItem?.button else { return }
+                self.showPanel(below: button)
+            }
+        }
 
         Task {
             await appModel.prepareMenusInBackground()
@@ -101,51 +108,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func togglePanel() {
         guard let button = statusItem?.button else { return }
 
-        if NSApp.currentEvent?.type == .rightMouseUp {
+        if Self.isContextClick(NSApp.currentEvent) {
             showContextMenu()
             return
         }
 
-#if MACOS_27_SDK
-        if #available(macOS 27.0, *) {
-            // AppKit owns the left-click toggle through the expanded-interface
-            // session and calls the delegate methods below to show or hide it.
-            return
-        }
-#endif
+        // The app toggles the panel itself on every macOS version. macOS 27's
+        // expanded-interface delegate was tried and dropped: with it, the
+        // system swallows left clicks on the icon while the panel is open,
+        // so a click could never close it.
 
-        if panel.isVisible {
+        if panel.isVisible && !isPanelFadingOut {
             hidePanel()
         } else {
             showPanel(below: button)
         }
     }
 
-    private func hidePanel() {
-#if MACOS_27_SDK
-        if #available(macOS 27.0, *),
-           let session = statusItem?.expandedInterfaceSession {
-            session.cancel()
-            return
+    /// A right click, or a Control-click, which macOS treats the same.
+    static func isContextClick(_ event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        switch event.type {
+        case .rightMouseDown, .rightMouseUp:
+            return true
+        case .leftMouseDown, .leftMouseUp:
+            return event.modifierFlags.contains(.control)
+        default:
+            return false
         }
-#endif
-        hidePanelImmediately()
     }
 
-    private func hidePanelImmediately() {
+    private func hidePanel() {
         stopMenuBarReentryTracking()
-        panel.orderOut(nil)
         statusItem?.button?.highlight(false)
-        panelState.isShowingSettings = false
+        panelFadeGeneration += 1
+        let generation = panelFadeGeneration
+        isPanelFadingOut = true
+        withAnimation(.easeIn(duration: panelFadeOutDuration)) {
+            panelState.isPresented = false
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + panelFadeOutDuration) { [weak self] in
+            guard let self, self.panelFadeGeneration == generation else { return }
+            self.isPanelFadingOut = false
+            self.panel.orderOut(nil)
+            self.panelState.isShowingSettings = false
+        }
     }
 
     private func showPanel(below button: NSStatusBarButton) {
         positionPanel(below: button)
         button.highlight(true)
         startMenuBarReentryTracking()
+        panelFadeGeneration += 1
+        isPanelFadingOut = false
         panel.makeKeyAndOrderFront(nil)
+        // Insert the glass after the window is on screen so SwiftUI animates
+        // its appearance (Liquid Glass "materializes" rather than fading).
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            withAnimation(.easeOut(duration: self.panelFadeInDuration)) {
+                self.panelState.isPresented = true
+            }
+        }
         Task {
             await appModel.refreshIfNeeded()
+        }
+        Task {
+            await appModel.prepareMissingMenus()
         }
     }
 
@@ -224,9 +253,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quitItem.target = self
         menu.addItem(quitItem)
 
-        statusItem.menu = menu
-        button.performClick(nil)
-        statusItem.menu = nil
+        // Popped up at the icon directly: assigning statusItem.menu and
+        // calling performClick made the menu close as soon as it opened on
+        // macOS 27.
+        button.highlight(true)
+        let origin = NSPoint(
+            x: button.bounds.minX,
+            y: button.isFlipped ? button.bounds.maxY + 5 : button.bounds.minY - 5
+        )
+        menu.popUp(positioning: nil, at: origin, in: button)
+        button.highlight(false)
     }
 
     private func showUpdateResult(_ result: MacUpdateCheckResult) {
@@ -396,6 +432,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
         guard panel.isVisible else { return false }
+        // The setup has a text field and its own buttons; Escape still closes.
+        guard appModel.hasCompletedSetup else {
+            if event.keyCode == 53 {
+                hidePanel()
+                return true
+            }
+            return false
+        }
 
         if panelState.isShowingSettings {
             if event.keyCode == 53 {
@@ -437,11 +481,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else {
             return false
         }
-        return appModel.selectRestaurant(shortcutNumber: number)
+        let previousIndex = appModel.selectedRestaurantIndex
+        panelState.nextSwitchIsJump = true
+        let handled = appModel.selectRestaurant(shortcutNumber: number)
+        if appModel.selectedRestaurantIndex == previousIndex {
+            panelState.nextSwitchIsJump = false
+        }
+        return handled
     }
 
     private func handleRestaurantScroll(_ event: NSEvent) -> Bool {
-        guard !panelState.isShowingSettings else { return false }
+        guard !panelState.isShowingSettings, appModel.hasCompletedSetup else { return false }
         guard cursorIsOverStatusItem() else {
             scrollAccumulator = 0
             return false
@@ -485,9 +535,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func configurePanel() {
-        panelState.onDismissPanel = { [weak self] in
-            self?.hidePanel()
-        }
         panel.contentViewController = NSHostingController(
             rootView: MenuPopoverView()
                 .environmentObject(appModel)
@@ -547,26 +594,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return window.convertToScreen(buttonRectInWindow)
     }
 }
-
-#if MACOS_27_SDK
-@available(macOS 27.0, *)
-extension AppDelegate: NSStatusItemExpandedInterfaceDelegate {
-    func statusItem(
-        _ statusItem: NSStatusItem,
-        didBegin expandedInterfaceSession: NSStatusItemExpandedInterfaceSession
-    ) {
-        guard let button = statusItem.button else { return }
-        showPanel(below: button)
-    }
-
-    func statusItemDidEndExpandedInterfaceSession(
-        _ statusItem: NSStatusItem,
-        animated: Bool
-    ) {
-        hidePanelImmediately()
-    }
-}
-#endif
 
 private final class LunchPanel: NSPanel {
     override var canBecomeKey: Bool { true }

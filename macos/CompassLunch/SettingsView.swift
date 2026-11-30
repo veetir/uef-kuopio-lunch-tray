@@ -13,7 +13,6 @@ final class SettingsState: ObservableObject {
         }
     }
 
-    var restaurants: [Restaurant] { appModel.restaurants }
     var language: AppLanguage { appModel.language }
     var launchAtLogin: Bool { appModel.launchAtLogin }
     var launchAtLoginRequiresApproval: Bool {
@@ -65,6 +64,11 @@ final class SettingsState: ObservableObject {
         appModel.removeIngredientHighlight(value)
     }
 
+    func runSetupAgain() {
+        objectWillChange.send()
+        appModel.hasCompletedSetup = false
+    }
+
     func refresh() {
         objectWillChange.send()
         appModel.refreshLaunchAtLoginStatus()
@@ -87,15 +91,6 @@ private struct SettingsForm: View {
         Form {
             Section("General") {
                 Picker(
-                    "Default restaurant",
-                    selection: settings.binding(\.selectedRestaurantCode)
-                ) {
-                    ForEach(settings.restaurants) { restaurant in
-                        Text(restaurant.name).tag(restaurant.id)
-                    }
-                }
-
-                Picker(
                     "Language",
                     selection: settings.binding(\.language)
                 ) {
@@ -117,6 +112,10 @@ private struct SettingsForm: View {
                         settings.openLoginItemsSettings()
                     }
                 }
+
+                Button("Run First-Time Setup Again") {
+                    settings.runSetupAgain()
+                }
             }
 
             Section("Display") {
@@ -126,6 +125,13 @@ private struct SettingsForm: View {
                 ) {
                     ForEach(LunchLayout.allCases) { layout in
                         Text(layout.title).tag(layout)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Picker("Opening hours", selection: settings.binding(\.hoursFormat)) {
+                    ForEach(HoursFormat.allCases) { format in
+                        Text(format.title(.en)).tag(format)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -166,7 +172,7 @@ private struct SettingsForm: View {
                 )
             }
 
-            Section("Highlights") {
+            Section {
                 HighlightEditor(
                     title: "Meals",
                     placeholder: "Meal name or text",
@@ -184,6 +190,23 @@ private struct SettingsForm: View {
                     add: settings.addIngredientHighlight,
                     remove: settings.removeIngredientHighlight
                 )
+
+                Picker("Ingredient colour", selection: settings.binding(\.highlightColor)) {
+                    ForEach(HighlightColor.allCases) { color in
+                        Label {
+                            Text(color.title)
+                        } icon: {
+                            Image(systemName: "circle.fill")
+                                .foregroundStyle(color.swatch)
+                        }
+                        .tag(color)
+                    }
+                }
+            } header: {
+                Text("Highlights")
+            } footer: {
+                Text("Highlighted meals get a star. Dishes whose name or ingredients mention a highlighted ingredient are tinted in the colour above. Ingredients are only known for dishes with ⓘ.")
+                    .foregroundStyle(Color.secondaryText)
             }
         }
         .onAppear {

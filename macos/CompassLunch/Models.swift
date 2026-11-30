@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 enum OpeningHoursStatus: Equatable {
     case unknown
@@ -10,7 +11,8 @@ enum OpeningHoursStatus: Equatable {
 enum OpeningHoursClock {
     private static let closingSoonMinutes = 15
     private static let timePattern = try! NSRegularExpression(
-        pattern: #"(?<!\d)(\d{1,2}):(\d{2})(?!\d)"#
+        // "10:30" as the API sends it, or "10.30" as Finns write it.
+        pattern: #"(?<!\d)(\d{1,2})[:.](\d{2})(?!\d)"#
     )
 
     static func status(for hours: String, at date: Date) -> OpeningHoursStatus {
@@ -24,6 +26,41 @@ enum OpeningHoursClock {
         let now = helsinkiMinutes(at: date)
         guard now >= opensAt, now < closesAt else { return .closed }
         return closesAt - now <= closingSoonMinutes ? .closingSoon : .open
+    }
+
+    /// Opening and closing time in minutes after midnight, or nil when the
+    /// hours don't read as a range.
+    static func span(for hours: String) -> (opens: Int, closes: Int)? {
+        let times = timeTokens(in: hours)
+        guard times.count >= 2, times[1] > times[0] else { return nil }
+        return (times[0], times[1])
+    }
+
+    /// What the hours mean right now, for the status format: "Opens 10:30",
+    /// "Open until 14:00", "Closes in 12 min" (the last 15 minutes) or
+    /// "Closed". Nil when the hours don't read as a range; callers then
+    /// show the published text. Only meaningful for today's menu.
+    static func statusText(for hours: String, at date: Date, language: AppLanguage) -> String? {
+        guard let span = span(for: hours) else { return nil }
+        let fi = language == .fi
+        let clock = { (minutes: Int) in String(format: "%d:%02d", minutes / 60, minutes % 60) }
+        let now = helsinkiMinutes(at: date)
+        if now < span.opens {
+            return fi ? "Avautuu \(clock(span.opens))" : "Opens \(clock(span.opens))"
+        }
+        if now >= span.closes {
+            return fi ? "Suljettu" : "Closed"
+        }
+        let left = span.closes - now
+        if left <= closingSoonMinutes {
+            return fi ? "Sulkeutuu \(left) min" : "Closes in \(left) min"
+        }
+        return fi ? "Auki \(clock(span.closes)) asti" : "Open until \(clock(span.closes))"
+    }
+
+    /// Minutes after midnight in Helsinki.
+    static func minutesAfterMidnight(at date: Date) -> Int {
+        helsinkiMinutes(at: date)
     }
 
     private static func timeTokens(in value: String) -> [Int] {
@@ -61,6 +98,21 @@ enum AppLanguage: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .fi: "Suomi"
         case .en: "English"
+        }
+    }
+}
+
+/// How the lunch hours are shown: as published ("10:30–14:00"), or as what
+/// they mean right now (see `OpeningHoursClock.statusText`).
+enum HoursFormat: String, CaseIterable, Identifiable {
+    case range, status
+
+    var id: String { rawValue }
+
+    func title(_ language: AppLanguage) -> String {
+        switch self {
+        case .range: language == .fi ? "Kellonajat" : "Times"
+        case .status: language == .fi ? "Tila" : "Status"
         }
     }
 }
@@ -117,8 +169,10 @@ struct SeasonalClosure: Hashable, Codable {
 
     func noticeText(language: AppLanguage, referenceYear: Int) -> String {
         let includeYear = end.year != referenceYear
+        let reason = reason?.normalizedWhitespace ?? ""
         let date: String
         let notice: String
+        let singleDay = start == end
 
         switch language {
         case .fi:
@@ -131,7 +185,7 @@ struct SeasonalClosure: Hashable, Codable {
                 ? months[end.month - 1]
                 : String(end.month)
             date = "\(end.day). \(month)" + (includeYear ? " \(end.year)" : "")
-            notice = "Suljettu \(date) asti"
+            notice = singleDay ? "Suljettu \(date)" : "Suljettu \(date) asti"
         case .en:
             let months = [
                 "January", "February", "March", "April", "May", "June",
@@ -141,13 +195,14 @@ struct SeasonalClosure: Hashable, Codable {
                 ? months[end.month - 1]
                 : String(end.month)
             date = "\(end.day) \(month)" + (includeYear ? " \(end.year)" : "")
-            notice = "Closed until \(date)"
+            notice = singleDay ? "Closed on \(date)" : "Closed until \(date)"
         }
 
-        guard let reason = reason?.normalizedWhitespace, !reason.isEmpty else {
-            return notice
-        }
-        return "\(notice) · \(reason)"
+        guard !reason.isEmpty else { return notice }
+        // A one-day closure such as "Closed on Fridays" is fully described
+        // by its reason; "closed until today" would read as nonsense.
+        if singleDay { return reason }
+        return "\(reason): \(notice.prefix(1).lowercased())\(notice.dropFirst())"
     }
 }
 
@@ -703,8 +758,31 @@ struct MenuSnapshot: Codable, Equatable {
 }
 
 struct ComponentParts: Equatable {
+    /// The dish name without any diet labels, for display with labels off,
+    /// matching and highlights.
     let name: String
     let diets: String
+    /// The name as published, split where diet labels sit in the middle of
+    /// it: Caari writes "Pariloitu broilerinfilee (G, L, M) ja
+    /// appelsiini-misokastiketta", the labels belonging to the chicken.
+    /// One plain segment when there are none.
+    let nameSegments: [NameSegment]
+
+    struct NameSegment: Equatable {
+        let text: String
+        let isDiet: Bool
+    }
+
+    /// The name with any labels inside it drawn in the diet-label colour,
+    /// or the plain name when labels are hidden.
+    func nameText(showingDiets: Bool, dietColor: Color) -> Text {
+        guard showingDiets, nameSegments.contains(where: \.isDiet) else { return Text(name) }
+        return nameSegments.reduce(Text("")) { text, segment in
+            segment.isDiet
+                ? text + Text(segment.text).fontWeight(.regular).foregroundColor(dietColor)
+                : text + Text(segment.text)
+        }
+    }
 
     init(_ component: String) {
         var main = component.normalizedWhitespace
@@ -739,8 +817,39 @@ struct ComponentParts: Equatable {
         let uniqueTokens = tokens.filter {
             seen.insert($0.normalized).inserted
         }
-        name = main.trimmingCharacters(in: CharacterSet(charactersIn: " ,;:"))
+        let published = main.trimmingCharacters(in: CharacterSet(charactersIn: " ,;:"))
+        let segments = Self.nameSegments(in: published)
+        nameSegments = segments
+        name = segments.filter { !$0.isDiet }.map(\.text).joined().normalizedWhitespace
         diets = uniqueTokens.map(\.display).joined(separator: ", ")
+    }
+
+    /// Splits out parenthesised groups that are all diet labels, keeping
+    /// the spaces with the plain text so the pieces join back as published.
+    private static func nameSegments(in value: String) -> [NameSegment] {
+        guard let expression = try? NSRegularExpression(pattern: #"\s*\(([^()]*)\)"#) else {
+            return [NameSegment(text: value, isDiet: false)]
+        }
+        var segments: [NameSegment] = []
+        var cursor = value.startIndex
+        let range = NSRange(value.startIndex..<value.endIndex, in: value)
+        for match in expression.matches(in: value, range: range) {
+            guard let whole = Range(match.range, in: value),
+                  let inside = Range(match.range(at: 1), in: value)
+            else { continue }
+            let candidates = value[inside].split(separator: ",").map(String.init)
+            guard !candidates.isEmpty,
+                  candidates.allSatisfy({ dietToken($0) != nil })
+            else { continue }
+            let group = String(value[whole])
+            let leading = group.prefix { $0.isWhitespace }
+            segments.append(NameSegment(text: String(value[cursor..<whole.lowerBound]) + leading, isDiet: false))
+            segments.append(NameSegment(text: String(group.dropFirst(leading.count)), isDiet: true))
+            cursor = whole.upperBound
+        }
+        guard !segments.isEmpty else { return [NameSegment(text: value, isDiet: false)] }
+        segments.append(NameSegment(text: String(value[cursor...]), isDiet: false))
+        return segments.filter { !$0.text.isEmpty }
     }
 
     private static func matchingOpeningParenthesis(in value: String) -> String.Index? {
@@ -896,13 +1005,16 @@ extension LunchMenu {
     ) -> [LunchGroup] {
         groups.enumerated()
             .map { offset, group in
+                // The shown price when there is one; otherwise (prices
+                // turned off) the group's own amounts, so the order stays
+                // the same whether prices are shown or not.
                 let displayedPrice = priceText(group)
                 return (
                     offset: offset,
                     group: group,
-                    priceValues: PriceFormatter.values(
-                        in: displayedPrice.isEmpty ? group.price : displayedPrice
-                    )
+                    priceValues: displayedPrice.isEmpty
+                        ? group.priceValues
+                        : PriceFormatter.values(in: displayedPrice)
                 )
             }
             .sorted { left, right in
@@ -923,5 +1035,74 @@ extension LunchMenu {
             if left[index] < right[index] { return -1 }
         }
         return 0
+    }
+}
+
+extension LunchGroup {
+    /// A group of side dishes only: "Pääruoan kaveriksi", "Lisukkeet", "Sides".
+    var isSides: Bool {
+        let name = name.lowercased()
+        if ["kaveriksi", "lisuke", "lisukk"].contains(where: name.contains) { return true }
+        let words = name.split { !$0.isLetter }
+        return words.contains("side") || words.contains("sides")
+    }
+
+    /// A group that lists alternatives rather than one meal with its sides:
+    /// Antell Highway's "Pääruoaksi" and "Jälkiruoaksi" each hold several
+    /// dishes to choose from. Finnish "-ksi" ("as a main course") marks them.
+    var listsAlternatives: Bool {
+        guard !isSides, let last = name.lowercased().split(whereSeparator: { !$0.isLetter }).last
+        else { return false }
+        return last.hasSuffix("ksi")
+    }
+
+    /// Whether a dish in this group is a side, drawn weaker and indented
+    /// under the group's main dish. Most groups are one meal: the main dish
+    /// first, then its sides. `isOnlyGroup` is for restaurants that list
+    /// every dish in one group (Cafe Snellari, Sorrento, Caari's buffet).
+    func isSide(at index: Int, isOnlyGroup: Bool) -> Bool {
+        if isSides { return true }
+        if isOnlyGroup || listsAlternatives { return false }
+        return index > 0
+    }
+}
+
+// MARK: - Layout shared by the Mac and iOS menus
+
+/// Text cut to a few lines with a button under it, the button only when
+/// the cut hides something. Subviews: the full text (hidden, measured
+/// only), the shown text, the button. The button is shrunk to nothing when
+/// the text fits, which a plain `if` could only do a frame later, after
+/// measuring.
+struct CollapsedTextLayout: Layout {
+    var spacing: CGFloat
+
+    private func metrics(_ width: CGFloat?, _ subviews: Subviews) -> (text: CGSize, button: CGFloat?) {
+        let proposal = ProposedViewSize(width: width, height: nil)
+        let full = subviews[0].sizeThatFits(proposal)
+        let shown = subviews[1].sizeThatFits(proposal)
+        let isCut = full.height > shown.height + 0.5
+        return (shown, isCut ? subviews[2].sizeThatFits(.unspecified).height : nil)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (text, button) = metrics(proposal.width, subviews)
+        let height = text.height + (button.map { spacing + $0 } ?? 0)
+        return CGSize(width: proposal.width ?? text.width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (text, button) = metrics(bounds.width, subviews)
+        let width = ProposedViewSize(width: bounds.width, height: nil)
+        subviews[0].place(at: bounds.origin, proposal: width)
+        subviews[1].place(at: bounds.origin, proposal: width)
+        if let button {
+            subviews[2].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY + text.height + spacing),
+                proposal: ProposedViewSize(width: bounds.width, height: button)
+            )
+        } else {
+            subviews[2].place(at: bounds.origin, proposal: .zero)
+        }
     }
 }
