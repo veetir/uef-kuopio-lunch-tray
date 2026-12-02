@@ -56,6 +56,9 @@ pub(super) struct RecipeDetailPalette {
 }
 
 pub(super) fn recipe_detail_palette(theme: &str, palette: &ThemePalette) -> RecipeDetailPalette {
+    if super::win11::is_windows11(theme) {
+        return super::win11::recipe_palette(theme);
+    }
     match theme {
         "teletext1" => RecipeDetailPalette {
             bg_color: rgb(0, 0, 120),
@@ -221,6 +224,9 @@ pub(super) fn marker_inactive_color(palette: &ThemePalette) -> COLORREF {
 }
 
 pub(super) fn theme_palette(theme: &str) -> ThemePalette {
+    if super::win11::is_windows11(theme) {
+        return super::win11::palette(theme);
+    }
     match theme {
         // VS Code Light+, the counterpart to Dracula below. Text takes the Light+
         // syntax colours — #0000FF keyword, #008000 comment, #267F99 type,
@@ -466,7 +472,25 @@ pub(super) fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
 }
 
+/// Weight of the theme's emphasis face: headings, titles, favourites.
+///
+/// Fluent ranks with semibold; bold reads as heavy next to the system UI.
+pub(super) fn theme_bold_weight(theme: &str) -> i32 {
+    if super::win11::is_windows11(theme) {
+        600
+    } else {
+        700
+    }
+}
+
 pub(super) fn theme_font_family(theme: &str) -> &'static str {
+    if super::win11::is_windows11(theme) {
+        return if super::win11::has_segoe_ui_variable() {
+            "Segoe UI Variable Text"
+        } else {
+            "Segoe UI"
+        };
+    }
     match theme {
         "amber" | "teletext1" | "teletext2" | "dark" | "blue" => "Consolas",
         "grandpa" | "grandma" => "Tahoma",
@@ -479,22 +503,23 @@ pub(super) fn theme_font_family(theme: &str) -> &'static str {
     }
 }
 
+/// Every built-in theme offered in the tray menu, in menu order.
+pub const BUILT_IN_THEMES: &[&str] = &[
+    "windows11",
+    "light",
+    "dark",
+    "blue",
+    "green",
+    "amber",
+    "teletext1",
+    "teletext2",
+    "grandpa",
+    "grandma",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Every theme offered in the tray menu.
-    const BUILT_IN_THEMES: &[&str] = &[
-        "light",
-        "dark",
-        "blue",
-        "green",
-        "amber",
-        "teletext1",
-        "teletext2",
-        "grandpa",
-        "grandma",
-    ];
 
     /// Text roles have to clear their contrast floors on their own background:
     /// 4.5:1 for body-size text, 3:1 for the large bold headings. Light shipped
@@ -535,6 +560,13 @@ mod tests {
     #[test]
     fn every_built_in_theme_separates_its_buttons_from_the_header() {
         for theme in BUILT_IN_THEMES {
+            if super::super::win11::is_windows11(theme) {
+                // Fluent subtle buttons are meant to vanish into the surface at
+                // rest; what has to be visible is the hover fill.
+                let t = super::super::win11::tokens(theme);
+                assert_ne!(t.subtle_hover, t.surface, "{theme} hover is invisible");
+                continue;
+            }
             let p = theme_palette(theme);
             let ratio = contrast_ratio(p.button_bg_color, p.header_bg_color);
             assert!(

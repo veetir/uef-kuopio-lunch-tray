@@ -37,9 +37,9 @@ pub(super) use text::{
     wrap_text_to_width_with_font_rows,
 };
 pub(super) use window::{
-    create_fonts, header_layout, header_marker_rects, header_marker_sizes, header_rail_top,
-    header_title, header_title_y, hide_popup, resize_popup_keep_position, show_popup,
-    show_popup_at, show_popup_for_tray_icon,
+    create_fonts, desired_size, header_layout, header_marker_rects, header_marker_sizes,
+    header_rail_top, header_title, header_title_y, hide_popup, resize_popup_keep_position,
+    show_popup, show_popup_at, show_popup_for_tray_icon,
 };
 
 pub(super) fn scale_px(base: i32, factor: f32) -> i32 {
@@ -64,7 +64,21 @@ pub(super) fn popup_scale_for_dpi(settings: &Settings, dpi_y: i32) -> PopupScale
     let max_content_width = (max_width - padding_x * 2).max(40);
     let min_content_width = (min_width - padding_x * 2).max(40);
 
+    // The Windows 11 theme's header follows the mac panel: a 52 DIP bar
+    // holding the name, a counter under it and a row of 28 DIP icon buttons.
+    let fluent = super::win11::is_windows11(&settings.theme);
+    let fluent_f = factor / 1.25;
     PopupScale {
+        header_height: if fluent {
+            (52.0 * fluent_f).round() as i32
+        } else {
+            scale_px(HEADER_HEIGHT, factor).max(30)
+        },
+        header_button_size: if fluent {
+            (28.0 * fluent_f).round() as i32
+        } else {
+            scale_px(HEADER_BUTTON_SIZE, factor).max(18)
+        },
         factor,
         padding_x,
         padding_y,
@@ -74,8 +88,6 @@ pub(super) fn popup_scale_for_dpi(settings: &Settings, dpi_y: i32) -> PopupScale
         min_width,
         max_content_width,
         min_content_width,
-        header_height: scale_px(HEADER_HEIGHT, factor).max(30),
-        header_button_size: scale_px(HEADER_BUTTON_SIZE, factor).max(18),
         header_button_gap: scale_px(HEADER_BUTTON_GAP, factor).max(4),
         switch_offset_px: scale_px(POPUP_SWITCH_OFFSET_PX, factor).max(2),
     }

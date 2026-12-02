@@ -5,10 +5,7 @@ impl App {
     pub fn set_restaurant(&self, code: &str) {
         let mut state = self.state.lock().unwrap();
         state.settings.restaurant_code = code.to_string();
-        let restaurant = restaurant_for_code(
-            &state.settings.restaurant_code,
-            state.settings.enable_antell_restaurants,
-        );
+        let restaurant = restaurant_for_code(&state.settings.restaurant_code);
         state.provider = restaurant.provider;
         state.restaurant_url = restaurant.url.unwrap_or_default().to_string();
         let _ = save_settings(&state.settings);
@@ -24,11 +21,8 @@ impl App {
 
     /// Changes the selected restaurant by its menu order index.
     pub fn set_restaurant_index(&self, index: usize) -> bool {
-        let enable_antell = {
-            let state = self.state.lock().unwrap();
-            state.settings.enable_antell_restaurants
-        };
-        let Some(restaurant) = restaurant_for_shortcut_index(index, enable_antell) else {
+        let settings = self.state.lock().unwrap().settings.clone();
+        let Some(restaurant) = restaurant_for_shortcut_index(index, &settings) else {
             return false;
         };
         self.set_restaurant(restaurant.code);
@@ -145,7 +139,7 @@ impl App {
     pub fn cycle_restaurant(&self, direction: i32) {
         let mut state = self.state.lock().unwrap();
         let current = state.settings.restaurant_code.as_str();
-        let list = available_restaurants(state.settings.enable_antell_restaurants);
+        let list = available_restaurants(&state.settings);
         let mut idx = list.iter().position(|c| c.code == current).unwrap_or(0) as i32;
         idx += direction;
         if idx < 0 {
@@ -199,6 +193,14 @@ impl App {
     }
 
     /// Opens the configured feedback URL in the system browser.
+    /// Opens the selected restaurant's own page in the system browser.
+    pub fn open_restaurant_page(&self) {
+        let url = self.state.lock().unwrap().restaurant_url.clone();
+        if !url.trim().is_empty() {
+            self.open_target(&url);
+        }
+    }
+
     pub fn open_feedback_url(&self) {
         self.open_target("https://github.com/veetir/uef-kuopio-lunch-tray/issues");
     }
@@ -228,6 +230,32 @@ impl App {
         let mut state = self.state.lock().unwrap();
         state.settings.widget_scale = normalize_widget_scale(value);
         let _ = save_settings(&state.settings);
+    }
+
+    /// Changes several settings at once and saves them, for the settings
+    /// window and first-time setup, whose choices span more than one field.
+    pub fn update_settings(&self, change: impl FnOnce(&mut crate::settings::Settings)) {
+        let mut state = self.state.lock().unwrap();
+        change(&mut state.settings);
+        let _ = save_settings(&state.settings);
+    }
+
+    /// Brings the restaurant list in line with the catalogue. When the shown
+    /// restaurant went away, switches to the first shown one and returns true.
+    pub fn reconcile_restaurants(&self) -> bool {
+        let (before, after) = {
+            let mut state = self.state.lock().unwrap();
+            let before = state.settings.restaurant_code.clone();
+            if crate::restaurant::reconcile(&mut state.settings) {
+                let _ = save_settings(&state.settings);
+            }
+            (before, state.settings.restaurant_code.clone())
+        };
+        if before == after {
+            return false;
+        }
+        self.set_restaurant(&after);
+        true
     }
 
     /// Toggles diagnostic logging and persists the updated setting.

@@ -27,11 +27,33 @@ pub(super) fn build_lines(state: &AppState) -> Vec<Line> {
         date_and_time_parts(state.today_menu.as_ref(), &state.settings.language)
     {
         let hours_status = hours_status(&hours);
+        let iso = state
+            .today_menu
+            .as_ref()
+            .map(|menu| menu.date_iso.clone())
+            .unwrap_or_default();
+        // The status format says what today's hours mean right now; other
+        // days, and hours that don't read as a range, keep the published
+        // text. A click on the hours peeks at the published text.
+        let is_today = helsinki_today().is_some_and(|today| today.to_string() == iso);
+        let status_text = if state.settings.hours_as_status && is_today {
+            current_helsinki_minutes()
+                .and_then(|now| hours_status_text(&hours, now, &state.settings.language))
+        } else {
+            None
+        };
+        let peekable = status_text.is_some();
+        let hours = match status_text {
+            Some(text) if !super::hours_peeking() => text,
+            _ => hours,
+        };
         lines.push(Line::DateTime {
+            iso,
             date,
             hours,
             hours_status,
             stale: state.stale_date,
+            peekable,
         });
     }
 
@@ -144,6 +166,12 @@ fn append_menus(lines: &mut Vec<Line>, menu: &TodayMenu, options: MenuRenderOpti
         .filter_map(|(index, group)| renderable_group(index, group, options))
         .collect();
     groups.sort_by(compare_renderable_groups);
+    let dish_group_count = groups
+        .iter()
+        .filter(|g| {
+            g.group.presentation != MenuGroupPresentation::GeneralOffer && !g.components.is_empty()
+        })
+        .count();
 
     for render_group in groups {
         let group = render_group.group;
@@ -156,7 +184,11 @@ fn append_menus(lines: &mut Vec<Line>, menu: &TodayMenu, options: MenuRenderOpti
 
         lines.push(Line::GroupStart {
             offer: group.presentation == MenuGroupPresentation::GeneralOffer,
+            price: (!render_group.price_text.is_empty()).then(|| render_group.price_text.clone()),
+            category: render_group.category.clone(),
         });
+        let sides_group = is_sides_group(&group.name);
+        let alternatives_group = !sides_group && lists_alternatives(&group.name);
 
         let category = render_group.category;
         if group.presentation == MenuGroupPresentation::GeneralOffer {
@@ -199,6 +231,8 @@ fn append_menus(lines: &mut Vec<Line>, menu: &TodayMenu, options: MenuRenderOpti
             let ingredient_alert = recipe_detail
                 .as_ref()
                 .is_some_and(|detail| ingredient_alert_matches(detail, &favorites));
+            let is_side = sides_group
+                || (dish_group_count > 1 && !alternatives_group && rendered_component_count > 0);
             if !options.show_allergens || suffix.is_empty() {
                 lines.push(Line::MenuItem {
                     show_bullet,
@@ -208,6 +242,7 @@ fn append_menus(lines: &mut Vec<Line>, menu: &TodayMenu, options: MenuRenderOpti
                     suffix_segments: Vec::new(),
                     recipe_key,
                     ingredient_alert,
+                    is_side,
                 });
             } else {
                 let segments = build_suffix_segments(
@@ -224,6 +259,7 @@ fn append_menus(lines: &mut Vec<Line>, menu: &TodayMenu, options: MenuRenderOpti
                     suffix_segments: segments,
                     recipe_key,
                     ingredient_alert,
+                    is_side,
                 });
             }
             if recipe_key.is_some() && recipe_key == expanded_recipe_key {
@@ -254,9 +290,32 @@ struct RenderableGroup<'a> {
     components: Vec<(String, String, Option<u32>, Option<RecipeInfo>)>,
     category: String,
     heading: String,
+    price_text: String,
     price_prefix: Option<String>,
     sort_prices: Vec<f32>,
     original_index: usize,
+}
+
+/// A group of side dishes only: "Pääruoan kaveriksi", "Lisukkeet", "Sides".
+fn is_sides_group(name: &str) -> bool {
+    let name = name.to_lowercase();
+    if ["kaveriksi", "lisuke", "lisukk"]
+        .iter()
+        .any(|word| name.contains(word))
+    {
+        return true;
+    }
+    name.split(|c: char| !c.is_alphabetic())
+        .any(|word| word == "side" || word == "sides")
+}
+
+/// A group that lists alternatives rather than one meal with its sides, such
+/// as Antell's "Pääruoaksi": Finnish "-ksi" ("as a main course") marks them.
+fn lists_alternatives(name: &str) -> bool {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .rfind(|word| !word.is_empty())
+        .is_some_and(|word| word.ends_with("ksi"))
 }
 
 fn renderable_group<'a>(
@@ -312,6 +371,11 @@ fn renderable_group<'a>(
         components,
         category,
         heading,
+        price_text: if group.presentation == MenuGroupPresentation::GeneralOffer {
+            String::new()
+        } else {
+            price_text
+        },
         price_prefix,
         sort_prices,
         original_index,
@@ -389,21 +453,25 @@ fn renderable_group_components(
 }
 
 fn recipe_detail_rows(detail: &RecipeInfo, language: &str) -> Vec<RecipeDetailRow> {
+    // Nutrition first, as on the mac: it is always short, and the
+    // ingredients under it can run long.
     let mut rows = Vec::new();
-    let ingredients = normalize_text(&detail.ingredients_cleaned);
-    if !ingredients.is_empty() {
-        rows.push(RecipeDetailRow {
-            label: text_for(language, "ingredients"),
-            value: ingredients,
-            selectable: true,
-        });
-    }
     let nutrition = compact_nutrition_line(detail);
     if !nutrition.is_empty() {
         rows.push(RecipeDetailRow {
             label: text_for(language, "nutrition"),
             value: nutrition,
             selectable: false,
+            cells: nutrition_cells(detail, language),
+        });
+    }
+    let ingredients = normalize_text(&detail.ingredients_cleaned);
+    if !ingredients.is_empty() {
+        rows.push(RecipeDetailRow {
+            label: text_for(language, "ingredients"),
+            value: ingredients,
+            selectable: true,
+            cells: Vec::new(),
         });
     }
     if let Some(co2) = detail.kg_co2e_per100g {
@@ -411,6 +479,7 @@ fn recipe_detail_rows(detail: &RecipeInfo, language: &str) -> Vec<RecipeDetailRo
             label: "CO2e".to_string(),
             value: format!("{:.2} kg / 100 g", co2),
             selectable: false,
+            cells: Vec::new(),
         });
     }
     if rows.is_empty() {
@@ -418,9 +487,38 @@ fn recipe_detail_rows(detail: &RecipeInfo, language: &str) -> Vec<RecipeDetailRo
             label: "Recipe ID".to_string(),
             value: detail.recipe_id.to_string(),
             selectable: false,
+            cells: Vec::new(),
         });
     }
     rows
+}
+
+/// Nutrition as (amount, name) cells, as the iOS app lays it out:
+/// "265" over "kcal", "11,3 g" over "proteiini".
+fn nutrition_cells(detail: &RecipeInfo, language: &str) -> Vec<(String, String)> {
+    let fi = language == "fi";
+    let wanted = [
+        ("EnergyKcal", "kcal", "kcal"),
+        ("Protein", "protein", "proteiini"),
+        ("Carbohydrates", "carbs", "hiilihydraatit"),
+        ("Fat", "fat", "rasva"),
+    ];
+    wanted
+        .iter()
+        .filter_map(|(key, en, fi_name)| {
+            let value = detail.nutritional_values.iter().find(|e| e.name == *key)?;
+            let mut amount = format_amount(value.amount);
+            if fi {
+                amount = amount.replace('.', ",");
+            }
+            let amount = if *key == "EnergyKcal" {
+                amount
+            } else {
+                format!("{} {}", amount, value.unit)
+            };
+            Some((amount, if fi { fi_name } else { en }.to_string()))
+        })
+        .collect()
 }
 
 fn compact_nutrition_line(detail: &RecipeInfo) -> String {
@@ -582,6 +680,38 @@ fn hours_status_at(hours: &str, now_minutes: u16) -> HoursStatus {
     }
 }
 
+/// What the hours mean at `now` (minutes after midnight in Helsinki), as
+/// the mac app's status format says it: "Opens 10:30", "Open until 14:00",
+/// "Closes in 12 min" (the last 15 minutes) or "Closed". None when the
+/// hours don't read as a range.
+fn hours_status_text(hours: &str, now: u16, language: &str) -> Option<String> {
+    let (opens, closes) = parse_hours_interval(hours)?;
+    if closes <= opens {
+        return None;
+    }
+    let fi = language == "fi";
+    let clock = |m: u16| format!("{}:{:02}", m / 60, m % 60);
+    Some(if now < opens {
+        if fi {
+            format!("Avautuu {}", clock(opens))
+        } else {
+            format!("Opens {}", clock(opens))
+        }
+    } else if now >= closes {
+        if fi { "Suljettu" } else { "Closed" }.to_string()
+    } else if closes - now <= CLOSING_SOON_MINUTES {
+        if fi {
+            format!("Sulkeutuu {} min", closes - now)
+        } else {
+            format!("Closes in {} min", closes - now)
+        }
+    } else if fi {
+        format!("Auki {} asti", clock(closes))
+    } else {
+        format!("Open until {}", clock(closes))
+    })
+}
+
 fn parse_hours_interval(hours: &str) -> Option<(u16, u16)> {
     let times = parse_time_tokens(hours);
     if times.len() >= 2 {
@@ -640,6 +770,12 @@ fn parse_time_tokens(value: &str) -> Vec<u16> {
     times
 }
 
+/// Today's date in Helsinki.
+pub(super) fn helsinki_today() -> Option<Date> {
+    let now = OffsetDateTime::now_utc();
+    Some(now.to_offset(helsinki_offset_for(now)?).date())
+}
+
 fn current_helsinki_minutes() -> Option<u16> {
     let now = OffsetDateTime::now_utc();
     let offset = helsinki_offset_for(now)?;
@@ -695,10 +831,11 @@ mod tests {
 
         let rows = recipe_detail_rows(&detail, "fi");
 
-        assert_eq!(rows[0].label, "Ainesosat");
-        assert!(rows[0].selectable);
-        assert_eq!(rows[1].label, "Ravintoarvot");
-        assert!(!rows[1].selectable);
+        // Nutrition first, as on the mac.
+        assert_eq!(rows[0].label, "Ravintoarvot");
+        assert!(!rows[0].selectable);
+        assert_eq!(rows[1].label, "Ainesosat");
+        assert!(rows[1].selectable);
     }
 
     #[test]
@@ -750,6 +887,21 @@ mod tests {
         assert!(
             matches!(&lines[1], Line::DateTime { date, hours, stale, .. } if date == "28.7.2026" && hours == "10:30-14:00" && *stale)
         );
+    }
+
+    #[test]
+    fn hours_status_text_reads_like_the_mac_app() {
+        let h = "10:30-14:00";
+        let at = |m: u16, lang: &str| hours_status_text(h, m, lang);
+        assert_eq!(at(9 * 60, "en").as_deref(), Some("Opens 10:30"));
+        assert_eq!(at(9 * 60, "fi").as_deref(), Some("Avautuu 10:30"));
+        assert_eq!(at(12 * 60, "en").as_deref(), Some("Open until 14:00"));
+        assert_eq!(at(12 * 60, "fi").as_deref(), Some("Auki 14:00 asti"));
+        assert_eq!(at(13 * 60 + 48, "en").as_deref(), Some("Closes in 12 min"));
+        assert_eq!(at(13 * 60 + 48, "fi").as_deref(), Some("Sulkeutuu 12 min"));
+        assert_eq!(at(14 * 60, "en").as_deref(), Some("Closed"));
+        assert_eq!(at(14 * 60, "fi").as_deref(), Some("Suljettu"));
+        assert_eq!(hours_status_text("Closed until 9 August", 12 * 60, "en"), None);
     }
 
     #[test]
@@ -1047,7 +1199,7 @@ mod tests {
             let markers: Vec<bool> = lines
                 .iter()
                 .filter_map(|line| match line {
-                    Line::GroupStart { offer } => Some(*offer),
+                    Line::GroupStart { offer, .. } => Some(*offer),
                     _ => None,
                 })
                 .collect();
@@ -1078,7 +1230,7 @@ mod tests {
         let markers: Vec<bool> = lines
             .iter()
             .filter_map(|line| match line {
-                Line::GroupStart { offer } => Some(*offer),
+                Line::GroupStart { offer, .. } => Some(*offer),
                 _ => None,
             })
             .collect();

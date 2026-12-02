@@ -20,6 +20,12 @@ pub(super) fn header_button_at(
         let dpi_y = GetDeviceCaps(hdc, LOGPIXELSY);
         windows::Win32::Graphics::Gdi::ReleaseDC(hwnd, hdc);
         let scale = popup_scale_for_dpi(settings, dpi_y);
+        if super::win11::is_windows11(&settings.theme) {
+            return super::fluent::header_buttons(width, &scale)
+                .into_iter()
+                .find(|(_, rect)| point_in_rect(rect, x, y))
+                .map(|(action, _)| action);
+        }
         let layout = header_layout(width, &scale);
         if point_in_rect(&layout.prev, x, y) {
             return Some(HeaderButtonAction::Prev);
@@ -167,21 +173,22 @@ pub(super) fn finish_text_selection(hwnd: HWND, x: i32, y: i32) -> bool {
             }
         } else {
             let item = layout.items.get(drag.item_id);
-            let selected_text = item.and_then(|text| {
-                text.get(selected.0..selected.1)
-                    .map(favorites::normalize_snippet)
-                    .filter(|value| !value.is_empty())
-            });
-            if layout
+            let ingredient = layout
                 .item_ingredient_flags
                 .get(drag.item_id)
                 .copied()
-                .unwrap_or(false)
-            {
-                selected_text.map(TextInteractionOutcome::ToggleIngredient)
-            } else {
-                selected_text.map(TextInteractionOutcome::ToggleFavorite)
-            }
+                .unwrap_or(false);
+            item.and_then(|text| {
+                text.get(selected.0..selected.1)
+                    .map(favorites::normalize_snippet)
+                    .filter(|value| !value.is_empty())
+                    .map(|snippet| TextInteractionOutcome::ToggleSnippet {
+                        snippet,
+                        item: text.clone(),
+                        selected,
+                        ingredient,
+                    })
+            })
         }
     };
 
@@ -191,15 +198,22 @@ pub(super) fn finish_text_selection(hwnd: HWND, x: i32, y: i32) -> bool {
     };
 
     match outcome {
-        TextInteractionOutcome::ToggleFavorite(value) => {
-            if favorites::toggle_snippet(&value).is_err() {
-                request_repaint(hwnd);
-                return false;
-            }
-            invalidate_favorites_cache();
-        }
-        TextInteractionOutcome::ToggleIngredient(value) => {
-            if favorites::toggle_ingredient_snippet(&value).is_err() {
+        TextInteractionOutcome::ToggleSnippet {
+            snippet,
+            item,
+            selected,
+            ingredient,
+        } => {
+            // Dragging across any part of something already highlighted
+            // takes it off, so it can be undone without hitting the exact
+            // letters again; otherwise the dragged text is added.
+            let saved = match favorites::remove_overlapping(&item, selected, ingredient) {
+                Ok(true) => Ok(false),
+                Ok(false) if ingredient => favorites::toggle_ingredient_snippet(&snippet),
+                Ok(false) => favorites::toggle_snippet(&snippet),
+                Err(error) => Err(error),
+            };
+            if saved.is_err() {
                 request_repaint(hwnd);
                 return false;
             }
@@ -267,7 +281,10 @@ pub(super) fn clear_selection_state(hwnd: HWND) {
     }
     state.drag = None;
     state.expanded_recipe_key = None;
+    state.ingredients_in_full = None;
     state.recipe_scroll_offset_px = 0;
+    drop(state);
+    super::end_hours_peek(hwnd);
 }
 
 pub(super) fn store_selection_layout(layout: SelectableLayout) {
@@ -292,8 +309,35 @@ pub(super) fn store_selection_layout(layout: SelectableLayout) {
     }
 }
 
+/// Opens a dish's details, or closes them if they are the ones open.
+pub(in crate::popup) fn toggle_recipe(key: RecipeExpansionKey) {
+    if let Ok(mut state) = selection_state().lock() {
+        state.expanded_recipe_key = if state.expanded_recipe_key == Some(key) {
+            None
+        } else {
+            Some(key)
+        };
+        state.ingredients_in_full = None;
+        state.recipe_scroll_offset_px = 0;
+    }
+}
+
 pub(in crate::popup) fn expanded_recipe_key() -> Option<RecipeExpansionKey> {
     selection_state().lock().ok()?.expanded_recipe_key
+}
+
+/// Shows the open dish's whole ingredient list instead of its first lines.
+pub(in crate::popup) fn show_all_ingredients(key: RecipeExpansionKey) {
+    if let Ok(mut state) = selection_state().lock() {
+        state.ingredients_in_full = Some(key);
+    }
+}
+
+pub(in crate::popup) fn ingredients_in_full(key: RecipeExpansionKey) -> bool {
+    selection_state()
+        .lock()
+        .ok()
+        .is_some_and(|state| state.ingredients_in_full == Some(key))
 }
 
 #[cfg(test)]
@@ -416,8 +460,12 @@ pub(super) fn current_selection_range(hwnd: HWND) -> Option<SelectionRange> {
 }
 
 enum TextInteractionOutcome {
-    ToggleFavorite(String),
-    ToggleIngredient(String),
+    ToggleSnippet {
+        snippet: String,
+        item: String,
+        selected: (usize, usize),
+        ingredient: bool,
+    },
     ToggleRecipe,
 }
 

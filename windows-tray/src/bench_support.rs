@@ -25,7 +25,7 @@ pub fn provider_fixtures() -> Vec<ProviderFixture> {
         name: "lunch_api_json",
         raw_payload: LUNCH_API_JSON,
         provider: Provider::LunchApi,
-        restaurant: restaurant_for_code("tietoteknia", true),
+        restaurant: restaurant_for_code("tietoteknia"),
         language: "fi",
     }]
 }
@@ -114,9 +114,13 @@ fn sample_settings() -> Settings {
         highlight_veg: true,
         highlight_lactose_free: true,
         animations_enabled: true,
+        hours_as_status: false,
         enable_antell_restaurants: true,
+        restaurant_order: Vec::new(),
+        hidden_restaurants: Vec::new(),
         enable_logging: false,
         last_updated_epoch_ms: 0,
+        has_completed_setup: true,
     }
 }
 

@@ -63,6 +63,18 @@ fn main() -> anyhow::Result<()> {
         return print_today_menu_with_settings(&boot_settings);
     }
 
+    // Runs before the single-instance guard on purpose: snapshots never show a
+    // window or a tray icon, so they can run next to an installed copy.
+    #[cfg(target_os = "windows")]
+    if let Some(out_dir) = arg_value(&args, "--render-png") {
+        ensure_console();
+        return render_png_snapshots(
+            std::path::Path::new(&out_dir),
+            arg_value(&args, "--themes").as_deref(),
+            arg_value(&args, "--restaurants").as_deref(),
+        );
+    }
+
     let _single_instance_guard = match acquire_single_instance_guard() {
         Ok(Some(guard)) => Some(guard),
         Ok(None) => return Ok(()),
@@ -153,6 +165,11 @@ fn main() -> anyhow::Result<()> {
         }
 
         windows::Win32::UI::WindowsAndMessaging::ShowWindow(tray_hwnd, SW_HIDE);
+
+        // Everyone sees the first-time setup once, existing users included.
+        if !no_tray && !app.settings_snapshot().has_completed_setup {
+            lunch_tray::settings_window::open(app, popup::PageKind::Setup);
+        }
 
         if no_tray {
             let state = app.snapshot();
@@ -262,6 +279,196 @@ fn ensure_console() {
 #[cfg(all(not(target_os = "windows"), not(feature = "bench")))]
 fn ensure_console() {}
 
+/// The value following `flag`, if both are present.
+#[cfg(target_os = "windows")]
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    let index = args.iter().position(|a| a == flag)?;
+    args.get(index + 1).cloned()
+}
+
+/// `--render-png <dir> [--themes a,b|all] [--restaurants code,code|all]`
+///
+/// Writes `<theme>__<restaurant>.png` for every combination, rendered exactly as
+/// the popup would paint it at its natural size, from the menus already in the
+/// cache. Nothing is fetched and no settings are saved. `--themes` defaults to
+/// the theme in settings; `all` means every built-in and custom theme.
+/// `--restaurants` defaults to every enabled restaurant.
+///
+/// Point `LOCALAPPDATA` at a scratch folder seeded by
+/// `tools/Write-MockLunchCache.ps1` for stable, menu-independent output.
+#[cfg(target_os = "windows")]
+fn render_png_snapshots(
+    out_dir: &std::path::Path,
+    themes_arg: Option<&str>,
+    restaurants_arg: Option<&str>,
+) -> anyhow::Result<()> {
+    std::fs::create_dir_all(out_dir)?;
+    enable_dpi_awareness();
+    unsafe {
+        let hinstance = GetModuleHandleW(None)?;
+        winmsg::register_window_classes(hinstance.into())?;
+        // Leaked like the tray path's App: the popup window keeps a pointer to it.
+        let app_ptr = Box::into_raw(Box::new(App::new()));
+        let popup_class = to_wstring(winmsg::POPUP_WND_CLASS);
+        let popup_hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            PCWSTR(popup_class.as_ptr()),
+            PCWSTR(to_wstring("LunchTray").as_ptr()),
+            WS_POPUP | WS_THICKFRAME,
+            0,
+            0,
+            0,
+            0,
+            HWND(0),
+            None,
+            hinstance,
+            Some(app_ptr as *const _ as *const _),
+        );
+        if popup_hwnd.0 == 0 {
+            return Err(anyhow::anyhow!("failed to create popup window"));
+        }
+        let app = &*app_ptr;
+        app.set_hwnds(HWND(0), popup_hwnd);
+
+        let settings = app.snapshot().settings;
+        let themes: Vec<String> = match themes_arg {
+            None => vec![settings.theme.clone()],
+            Some("all") => popup::BUILT_IN_THEMES
+                .iter()
+                .map(|t| t.to_string())
+                .chain(
+                    lunch_tray::custom_themes::custom_themes()
+                        .into_iter()
+                        .map(|t| t.name),
+                )
+                .collect(),
+            Some(list) => list
+                .split(',')
+                .map(|t| lunch_tray::settings::normalize_theme(t.trim()))
+                .collect(),
+        };
+        let enabled = lunch_tray::restaurant::available_restaurants(&settings);
+        let wanted: Option<Vec<&str>> = match restaurants_arg {
+            None | Some("all") => None,
+            Some(list) => Some(list.split(',').map(str::trim).collect()),
+        };
+
+        // Walk the ring with `cycle_restaurant`, which, unlike `set_restaurant`,
+        // does not write settings.json.
+        for _ in 0..enabled.len() {
+            app.cycle_restaurant(1);
+            let code = app.snapshot().settings.restaurant_code;
+            if let Some(wanted) = &wanted {
+                if !wanted.contains(&code.as_str()) {
+                    continue;
+                }
+            }
+            let _ = app.load_cache_for_current();
+            let base = app.snapshot();
+            for theme in &themes {
+                let mut state = base.clone();
+                state.settings.theme = theme.clone();
+                let path = out_dir.join(format!("{theme}__{code}.png"));
+                match popup::render_png(popup_hwnd, &state, &path) {
+                    Ok((w, h)) => println!("{} {}x{}", path.display(), w, h),
+                    Err(err) => eprintln!("{}: {}", path.display(), err),
+                }
+            }
+        }
+    }
+    render_page_snapshots(out_dir, themes_arg);
+    // Drop the Direct2D/DirectWrite objects while the process is still
+    // fully alive; releasing them from thread-local destructors at exit
+    // crashes with STATUS_INVALID_PARAMETER.
+    popup::release_back_buffer();
+    Ok(())
+}
+
+/// Renders the settings page (one tall image) and each setup step, in the
+/// Fluent modes asked for, in both languages.
+#[cfg(target_os = "windows")]
+fn render_page_snapshots(out_dir: &std::path::Path, themes_arg: Option<&str>) {
+    let mut settings = load_settings();
+    let modes: Vec<String> = themes_arg
+        .unwrap_or("windows11-light")
+        .split(',')
+        .map(|t| lunch_tray::settings::normalize_theme(t.trim()))
+        .filter(|t| t.starts_with("windows11-"))
+        .collect();
+    let custom: Vec<String> = Vec::new();
+    let favorites = lunch_tray::favorites::FavoritesList {
+        snippets: vec!["lohi".to_string()],
+        ingredient_snippets: vec!["kerma".to_string()],
+    };
+    for theme in modes {
+        for language in ["en", "fi"] {
+            settings.theme = theme.clone();
+            settings.language = language.to_string();
+            let mut shots: Vec<(String, popup::PageKind, usize, i32)> = (0..popup::SETTINGS_TABS)
+                .map(|tab| {
+                    (
+                        format!("settings{tab}"),
+                        popup::PageKind::Settings,
+                        tab,
+                        1000,
+                    )
+                })
+                .collect();
+            for step in 0..popup::SETUP_STEPS {
+                shots.push((format!("setup{step}"), popup::PageKind::Setup, step, 620));
+            }
+            // The settings page with the classic look picked.
+            shots.push((
+                "settings-classic".to_string(),
+                popup::PageKind::Settings,
+                2,
+                1000,
+            ));
+            let mut classic = settings.clone();
+            classic.theme = "amber".to_string();
+            for (name, kind, step, height) in shots {
+                let page_settings = if name == "settings-classic" {
+                    &classic
+                } else {
+                    &settings
+                };
+                let mut sample = page_settings.clone();
+                sample.hidden_restaurants = vec!["caari".to_string()];
+                let restaurants: Vec<(String, String, bool)> =
+                    lunch_tray::restaurant::ordered_restaurants(&sample)
+                        .into_iter()
+                        .map(|(r, shown)| {
+                            (
+                                r.code.to_string(),
+                                r.display_name(language).to_string(),
+                                shown,
+                            )
+                        })
+                        .collect();
+                let view = popup::PageView {
+                    kind,
+                    step,
+                    scroll: 0.0,
+                    mouse: None,
+                    settings: page_settings,
+                    startup_enabled: false,
+                    restaurant_count: 6,
+                    custom_themes: &custom,
+                    version: env!("CARGO_PKG_VERSION"),
+                    favorites: &favorites,
+                    restaurants: &restaurants,
+                    input: (name == "setup7").then_some((true, "korian")),
+                };
+                let path = out_dir.join(format!("page-{theme}-{language}-{name}.png"));
+                match popup::render_page_png(&view, 480, height, 96, &path) {
+                    Ok(()) => println!("{}", path.display()),
+                    Err(err) => eprintln!("{}: {}", path.display(), err),
+                }
+            }
+        }
+    }
+}
+
 #[cfg(not(all(feature = "bench", not(windows))))]
 fn print_today_menu_with_settings(settings: &Settings) -> anyhow::Result<()> {
     let result = api::fetch_today(
@@ -283,11 +490,7 @@ fn print_today_menu_with_settings(settings: &Settings) -> anyhow::Result<()> {
         println!("{}", date_line);
     }
 
-    let provider = restaurant_for_code(
-        &settings.restaurant_code,
-        settings.enable_antell_restaurants,
-    )
-    .provider;
+    let provider = restaurant_for_code(&settings.restaurant_code).provider;
     let price_groups = PriceGroups {
         student: settings.show_student_price,
         staff: settings.show_staff_price,

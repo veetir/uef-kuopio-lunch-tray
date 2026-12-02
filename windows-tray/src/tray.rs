@@ -1,10 +1,10 @@
 //! Tray icon and context menu construction.
 //!
 //! This module owns tray icon lifecycle, theme-aware icon selection, and the
-//! hierarchical context menu command IDs used by the window procedure.
+//! command IDs the window procedure handles, from the tray menu and the
+//! settings window.
 
 use crate::log::log_line;
-use crate::settings::LunchItemDisplayMode;
 use crate::state::AppState;
 use crate::util::to_wstring;
 use std::path::{Path, PathBuf};
@@ -19,12 +19,16 @@ use windows::Win32::UI::Shell::{
     NOTIFYICON_VERSION_4,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, GetCursorPos, LoadIconW, LoadImageW, PostMessageW,
-    SetForegroundWindow, TrackPopupMenu, HICON, HMENU, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE,
-    MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN,
-    TPM_RIGHTBUTTON, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, LoadIconW, LoadImageW, PostMessageW,
+    SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu, HICON, HMENU, IMAGE_ICON,
+    LR_DEFAULTSIZE, LR_LOADFROMFILE, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
+    WM_NULL,
 };
 
+pub const CMD_OPEN_POPUP: u16 = 2001;
+pub const CMD_OPEN_SETTINGS: u16 = 2002;
+/// Sent after a change made outside these commands, so the popup follows it.
+pub const CMD_SETTINGS_CHANGED: u16 = 2003;
 pub const CMD_LANGUAGE_FI: u16 = 2101;
 pub const CMD_LANGUAGE_EN: u16 = 2102;
 pub const CMD_TOGGLE_SHOW_PRICES: u16 = 2201;
@@ -43,6 +47,7 @@ pub const CMD_THEME_GREEN: u16 = 2214;
 pub const CMD_THEME_AMBER: u16 = 2220;
 pub const CMD_THEME_GRANDPA: u16 = 2222;
 pub const CMD_THEME_GRANDMA: u16 = 2223;
+pub const CMD_THEME_WINDOWS11: u16 = 2224;
 pub const CMD_TOGGLE_STARTUP: u16 = 2215;
 pub const CMD_TOGGLE_LOGGING: u16 = 2216;
 pub const CMD_OPEN_APPDATA_DIR: u16 = 2217;
@@ -264,11 +269,21 @@ fn system_uses_light_theme() -> Option<bool> {
     }
 }
 
-/// Shows the tray context menu for the current application state.
+/// Shows the tray menu: open, refresh, settings and quit. Everything else
+/// lives on the settings page.
 pub fn show_context_menu(hwnd: HWND, state: &AppState) {
-    crate::custom_themes::reload_custom_themes();
+    let fi = state.settings.language == "fi";
+    let tr = |en: &'static str, fi_s: &'static str| if fi { fi_s } else { en };
     unsafe {
-        let menu = build_context_menu(state);
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        append(menu, CMD_OPEN_POPUP, tr("Open", "Avaa"));
+        append(menu, CMD_REFRESH_NOW, tr("Refresh now", "Päivitä nyt"));
+        append(menu, CMD_OPEN_SETTINGS, tr("Settings…", "Asetukset…"));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        append(menu, CMD_QUIT, tr("Quit", "Lopeta"));
+        let _ = SetMenuDefaultItem(menu, CMD_OPEN_POPUP as u32, 0);
         let mut pt = POINT::default();
         if GetCursorPos(&mut pt).is_ok() {
             SetForegroundWindow(hwnd);
@@ -283,381 +298,13 @@ pub fn show_context_menu(hwnd: HWND, state: &AppState) {
             );
             let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
         }
+        let _ = DestroyMenu(menu);
     }
 }
 
-fn build_context_menu(state: &AppState) -> HMENU {
+fn append(menu: HMENU, id: u16, label: &str) {
+    let text = to_wstring(label);
     unsafe {
-        let menu = CreatePopupMenu().expect("CreatePopupMenu");
-
-        let language_menu = CreatePopupMenu().expect("CreatePopupMenu");
-        append_menu_item(
-            language_menu,
-            CMD_LANGUAGE_FI,
-            "Suomi",
-            state.settings.language == "fi",
-        );
-        append_menu_item(
-            language_menu,
-            CMD_LANGUAGE_EN,
-            "English",
-            state.settings.language == "en",
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_POPUP,
-            language_menu.0 as usize,
-            PCWSTR(to_wstring("Language").as_ptr()),
-        );
-
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-
-        let theme_menu = CreatePopupMenu().expect("CreatePopupMenu");
-        append_menu_item(
-            theme_menu,
-            CMD_THEME_LIGHT,
-            "Light",
-            state.settings.theme == "light",
-        );
-        append_menu_item(
-            theme_menu,
-            CMD_THEME_DARK,
-            "Dark",
-            state.settings.theme == "dark",
-        );
-        append_menu_item(
-            theme_menu,
-            CMD_THEME_BLUE,
-            "Blue",
-            state.settings.theme == "blue",
-        );
-        append_menu_item(
-            theme_menu,
-            CMD_THEME_GREEN,
-            "Green",
-            state.settings.theme == "green",
-        );
-        append_menu_item(
-            theme_menu,
-            CMD_THEME_AMBER,
-            "Amber",
-            state.settings.theme == "amber",
-        );
-        append_menu_item(
-            theme_menu,
-            CMD_THEME_TELETEXT1,
-            "Teletext 1",
-            state.settings.theme == "teletext1",
-        );
-        append_menu_item(
-            theme_menu,
-            CMD_THEME_TELETEXT2,
-            "Teletext 2",
-            state.settings.theme == "teletext2",
-        );
-        append_menu_item(
-            theme_menu,
-            CMD_THEME_GRANDPA,
-            "Grandpa",
-            state.settings.theme == "grandpa",
-        );
-        append_menu_item(
-            theme_menu,
-            CMD_THEME_GRANDMA,
-            "Grandma",
-            state.settings.theme == "grandma",
-        );
-        let custom_themes = crate::custom_themes::custom_themes();
-        if !custom_themes.is_empty() {
-            let _ = AppendMenuW(theme_menu, MF_SEPARATOR, 0, PCWSTR::null());
-            for (i, theme) in custom_themes.iter().enumerate() {
-                let Some(cmd) = CMD_CUSTOM_THEME_BASE.checked_add(i as u16) else {
-                    break;
-                };
-                if cmd > CMD_CUSTOM_THEME_LAST {
-                    break;
-                }
-                append_menu_item(
-                    theme_menu,
-                    cmd,
-                    &theme.name,
-                    state.settings.theme == theme.name,
-                );
-            }
-        }
-        let _ = AppendMenuW(theme_menu, MF_SEPARATOR, 0, PCWSTR::null());
-        append_menu_toggle(
-            theme_menu,
-            CMD_TOGGLE_ANIMATIONS,
-            "Enable animations",
-            state.settings.animations_enabled,
-        );
-        let layout_menu = CreatePopupMenu().expect("CreatePopupMenu");
-        let lunch_item_layout_menu = CreatePopupMenu().expect("CreatePopupMenu");
-        append_menu_item(
-            lunch_item_layout_menu,
-            CMD_LUNCH_LAYOUT_CLASSIC,
-            "Classic",
-            state.settings.lunch_item_display_mode == LunchItemDisplayMode::Classic,
-        );
-        append_menu_item(
-            lunch_item_layout_menu,
-            CMD_LUNCH_LAYOUT_STANDARD,
-            "Standard",
-            state.settings.lunch_item_display_mode == LunchItemDisplayMode::Standard,
-        );
-        append_menu_item(
-            lunch_item_layout_menu,
-            CMD_LUNCH_LAYOUT_COMPACT,
-            "Compact",
-            state.settings.lunch_item_display_mode == LunchItemDisplayMode::Compact,
-        );
-        let _ = AppendMenuW(
-            layout_menu,
-            MF_POPUP,
-            lunch_item_layout_menu.0 as usize,
-            PCWSTR(to_wstring("Lunch items").as_ptr()),
-        );
-        let index_menu = CreatePopupMenu().expect("CreatePopupMenu");
-        append_menu_item(
-            index_menu,
-            CMD_RESTAURANT_INDEX_DOTS,
-            "Dots",
-            !state.settings.show_restaurant_index_numbers,
-        );
-        append_menu_item(
-            index_menu,
-            CMD_RESTAURANT_INDEX_NUMBERS,
-            "Numbers",
-            state.settings.show_restaurant_index_numbers,
-        );
-        let _ = AppendMenuW(
-            layout_menu,
-            MF_POPUP,
-            index_menu.0 as usize,
-            PCWSTR(to_wstring("Index").as_ptr()),
-        );
-        let _ = AppendMenuW(
-            theme_menu,
-            MF_POPUP,
-            layout_menu.0 as usize,
-            PCWSTR(to_wstring("Layout").as_ptr()),
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_POPUP,
-            theme_menu.0 as usize,
-            PCWSTR(to_wstring("Theme").as_ptr()),
-        );
-        let widget_scale_menu = CreatePopupMenu().expect("CreatePopupMenu");
-        append_menu_item(
-            widget_scale_menu,
-            CMD_WIDGET_SCALE_SMALL,
-            "Small",
-            state.settings.widget_scale == "small",
-        );
-        append_menu_item(
-            widget_scale_menu,
-            CMD_WIDGET_SCALE_NORMAL,
-            "Normal",
-            state.settings.widget_scale == "normal",
-        );
-        append_menu_item(
-            widget_scale_menu,
-            CMD_WIDGET_SCALE_LARGE,
-            "Large",
-            state.settings.widget_scale == "large",
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_POPUP,
-            widget_scale_menu.0 as usize,
-            PCWSTR(to_wstring("Widget size").as_ptr()),
-        );
-
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-
-        append_menu_toggle(
-            menu,
-            CMD_TOGGLE_SHOW_PRICES,
-            "Show prices",
-            state.settings.show_prices,
-        );
-        let price_menu = CreatePopupMenu().expect("CreatePopupMenu");
-        append_menu_toggle(
-            price_menu,
-            CMD_TOGGLE_SHOW_STUDENT_PRICE,
-            "Student",
-            state.settings.show_student_price,
-        );
-        append_menu_toggle(
-            price_menu,
-            CMD_TOGGLE_SHOW_STAFF_PRICE,
-            "Staff",
-            state.settings.show_staff_price,
-        );
-        append_menu_toggle(
-            price_menu,
-            CMD_TOGGLE_SHOW_GUEST_PRICE,
-            "Guest",
-            state.settings.show_guest_price,
-        );
-        // Standard and Compact draw the price inline ahead of the dish name and
-        // ignore this toggle, because the named form is wide enough to squeeze
-        // the dish name off the row. Greying it out says so, rather than leaving
-        // a switch that silently does nothing. The stored value is untouched, so
-        // it comes back when the user returns to Classic.
-        append_menu_toggle_enabled(
-            price_menu,
-            CMD_TOGGLE_PRICE_GROUP_NAMES,
-            "Show names",
-            state.settings.show_price_group_names,
-            state.settings.lunch_item_display_mode == LunchItemDisplayMode::Classic,
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_POPUP,
-            price_menu.0 as usize,
-            PCWSTR(to_wstring("Price groups").as_ptr()),
-        );
-        append_menu_toggle(
-            menu,
-            CMD_TOGGLE_SHOW_ALLERGENS,
-            "Show allergens",
-            state.settings.show_allergens,
-        );
-        let highlight_menu = CreatePopupMenu().expect("CreatePopupMenu");
-        append_menu_toggle_enabled(
-            highlight_menu,
-            CMD_TOGGLE_HIGHLIGHT_G,
-            "G",
-            state.settings.highlight_gluten_free,
-            state.settings.show_allergens,
-        );
-        append_menu_toggle_enabled(
-            highlight_menu,
-            CMD_TOGGLE_HIGHLIGHT_VEG,
-            "Veg",
-            state.settings.highlight_veg,
-            state.settings.show_allergens,
-        );
-        append_menu_toggle_enabled(
-            highlight_menu,
-            CMD_TOGGLE_HIGHLIGHT_L,
-            "L",
-            state.settings.highlight_lactose_free,
-            state.settings.show_allergens,
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_POPUP,
-            highlight_menu.0 as usize,
-            PCWSTR(to_wstring("Highlight allergens").as_ptr()),
-        );
-
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-
-        let refresh_menu = CreatePopupMenu().expect("CreatePopupMenu");
-        append_menu_item(
-            refresh_menu,
-            CMD_REFRESH_OFF,
-            "Off",
-            state.settings.refresh_minutes == 0,
-        );
-        append_menu_item(
-            refresh_menu,
-            CMD_REFRESH_60,
-            "60 minutes",
-            state.settings.refresh_minutes == 60,
-        );
-        append_menu_item(
-            refresh_menu,
-            CMD_REFRESH_240,
-            "240 minutes",
-            state.settings.refresh_minutes == 240,
-        );
-        append_menu_item(
-            refresh_menu,
-            CMD_REFRESH_1440,
-            "1440 minutes",
-            state.settings.refresh_minutes == 1440,
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_POPUP,
-            refresh_menu.0 as usize,
-            PCWSTR(to_wstring("Auto refresh").as_ptr()),
-        );
-        append_menu_item(menu, CMD_REFRESH_NOW, "Refresh now", false);
-
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-
-        append_menu_toggle(
-            menu,
-            CMD_TOGGLE_STARTUP,
-            "Run at startup",
-            crate::startup::is_enabled(),
-        );
-        let developer_menu = CreatePopupMenu().expect("CreatePopupMenu");
-        append_menu_toggle(
-            developer_menu,
-            CMD_TOGGLE_LOGGING,
-            "Enable logging",
-            state.settings.enable_logging,
-        );
-        append_menu_item(
-            developer_menu,
-            CMD_OPEN_APPDATA_DIR,
-            "Open app data folder",
-            false,
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_POPUP,
-            developer_menu.0 as usize,
-            PCWSTR(to_wstring("Developer").as_ptr()),
-        );
-
-        append_menu_item(menu, CMD_SUBMIT_FEEDBACK, "Submit feedback", false);
-        append_menu_item(menu, CMD_CHECK_FOR_UPDATES, "Check for updates", false);
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        append_menu_item(menu, CMD_QUIT, "Quit", false);
-
-        menu
-    }
-}
-
-fn append_menu_item(menu: HMENU, id: u16, label: &str, checked: bool) {
-    unsafe {
-        let flags = if checked {
-            MF_STRING | MF_CHECKED
-        } else {
-            MF_STRING
-        };
-        let _ = AppendMenuW(menu, flags, id as usize, PCWSTR(to_wstring(label).as_ptr()));
-    }
-}
-
-fn append_menu_toggle(menu: HMENU, id: u16, label: &str, enabled: bool) {
-    unsafe {
-        let flags = if enabled {
-            MF_STRING | MF_CHECKED
-        } else {
-            MF_STRING
-        };
-        let _ = AppendMenuW(menu, flags, id as usize, PCWSTR(to_wstring(label).as_ptr()));
-    }
-}
-
-fn append_menu_toggle_enabled(menu: HMENU, id: u16, label: &str, checked: bool, enabled: bool) {
-    unsafe {
-        let mut flags = MF_STRING;
-        if checked {
-            flags |= MF_CHECKED;
-        }
-        if !enabled {
-            flags |= MF_DISABLED | MF_GRAYED;
-        }
-        let _ = AppendMenuW(menu, flags, id as usize, PCWSTR(to_wstring(label).as_ptr()));
+        let _ = AppendMenuW(menu, MF_STRING, id as usize, PCWSTR(text.as_ptr()));
     }
 }

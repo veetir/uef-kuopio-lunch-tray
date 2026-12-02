@@ -61,7 +61,7 @@ fn line_budget_key(settings: &Settings, today_key: &str, dpi_y: i32) -> PopupLin
         theme: settings.theme.clone(),
         widget_scale: settings.widget_scale.clone(),
         dpi_y,
-        enable_antell_restaurants: settings.enable_antell_restaurants,
+        restaurant_selection: crate::restaurant::selection_key(&settings),
         show_prices: settings.show_prices,
         show_student_price: settings.show_student_price,
         show_staff_price: settings.show_staff_price,
@@ -72,6 +72,7 @@ fn line_budget_key(settings: &Settings, today_key: &str, dpi_y: i32) -> PopupLin
         highlight_gluten_free: settings.highlight_gluten_free,
         highlight_veg: settings.highlight_veg,
         highlight_lactose_free: settings.highlight_lactose_free,
+        hours_as_status: settings.hours_as_status,
     }
 }
 
@@ -89,7 +90,7 @@ fn cache_signatures(
     }
 
     let mut signatures = Vec::new();
-    for restaurant in available_restaurants(settings.enable_antell_restaurants) {
+    for restaurant in available_restaurants(&settings) {
         let mtime_ms =
             crate::cache::cache_mtime_ms(restaurant.provider, restaurant.code, &settings.language)
                 .unwrap_or(-1);
@@ -161,7 +162,7 @@ pub(super) fn desired_size_cache_key(
         stale_network_error: state.stale_network_error,
         stale_date: state.stale_date,
         expanded_recipe_key,
-        enable_antell_restaurants: state.settings.enable_antell_restaurants,
+        restaurant_selection: crate::restaurant::selection_key(&state.settings),
         show_restaurant_index_numbers: state.settings.show_restaurant_index_numbers,
         language: state.settings.language.clone(),
         theme: state.settings.theme.clone(),
@@ -177,6 +178,7 @@ pub(super) fn desired_size_cache_key(
         highlight_gluten_free: state.settings.highlight_gluten_free,
         highlight_veg: state.settings.highlight_veg,
         highlight_lactose_free: state.settings.highlight_lactose_free,
+        hours_as_status: state.settings.hours_as_status,
     })
 }
 
@@ -224,7 +226,7 @@ fn max_today_cached_layout_budget(
     let mut max_content_width_px: Option<i32> = None;
     let mut max_extra_height_px: Option<i32> = None;
 
-    for restaurant in available_restaurants(settings.enable_antell_restaurants) {
+    for restaurant in available_restaurants(&settings) {
         let raw = match crate::cache::read_cache(
             restaurant.provider,
             restaurant.code,
@@ -301,7 +303,7 @@ fn popup_state_from_cached_result(
     today_key: &str,
 ) -> AppState {
     let restaurant_name = if parsed.restaurant_name.is_empty() {
-        restaurant.name.to_string()
+        restaurant.display_name(&settings.language).to_string()
     } else {
         parsed.restaurant_name.clone()
     };
@@ -368,7 +370,7 @@ mod tests {
     #[test]
     fn cached_budget_state_marks_stale_dated_payloads() {
         let settings = Settings::default();
-        let restaurant = restaurant_for_code("canthia", settings.enable_antell_restaurants);
+        let restaurant = restaurant_for_code("canthia");
 
         let fresh = popup_state_from_cached_result(
             &settings,

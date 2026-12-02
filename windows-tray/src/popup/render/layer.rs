@@ -1,11 +1,11 @@
 //! High-level paint orchestration and line-by-line content rendering.
 
 use super::text::{
-    add_selectable_row, add_selectable_segmented_row, draw_header_button, draw_main_segments,
-    draw_selection_bg_for_row, draw_selection_bg_for_segments, draw_text_line, draw_text_segments,
-    favorite_match_ranges, fit_text_to_width, segments_for_row, text_segments_width, HeaderGlyph,
-    LinePlacement, RowBounds, RowCaptureContext, SegmentColors, SegmentFonts, SegmentStyle,
-    SelectionOverlay,
+    add_selectable_row, add_selectable_segmented_row, draw_header_button, draw_icon_glyph,
+    draw_main_segments, draw_selection_bg_for_row, draw_selection_bg_for_segments, draw_text_line,
+    draw_text_segments, favorite_match_ranges, fit_text_to_width, segments_for_row,
+    text_segments_width, FluentButton, HeaderGlyph, LinePlacement, RowBounds, RowCaptureContext,
+    SegmentColors, SegmentFonts, SegmentStyle, SelectionOverlay,
 };
 use super::*;
 
@@ -54,10 +54,110 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
             EndPaint(hwnd, &ps);
             return;
         }
+        paint_frame(hwnd, hdc, &rect, width, height, &dirty, state);
+        let _ = BitBlt(
+            paint_hdc,
+            dirty.left,
+            dirty.top,
+            dirty.right - dirty.left,
+            dirty.bottom - dirty.top,
+            hdc,
+            dirty.left,
+            dirty.top,
+            SRCCOPY,
+        );
+        EndPaint(hwnd, &ps);
+    }
+}
+
+/// Paints a full frame into a fresh offscreen bitmap and returns its pixels.
+///
+/// Rows are top-down, 4 bytes per pixel in GDI's BGRx order; the fourth byte is
+/// whatever GDI left there and is not meaningful alpha. Nothing touches the
+/// window itself, so this works on a popup that was never shown.
+pub(in crate::popup) fn render_offscreen(
+    hwnd: HWND,
+    state: &AppState,
+    width: i32,
+    height: i32,
+) -> Option<Vec<u8>> {
+    use windows::Win32::Graphics::Gdi::{
+        CreateDIBSection, GdiFlush, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    };
+    let width = width.max(1);
+    let height = height.max(1);
+    unsafe {
+        let dc = CreateCompatibleDC(HDC(0));
+        if dc.0 == 0 {
+            return None;
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative height asks for a top-down DIB, matching PNG row order.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let bitmap = match CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(bitmap) if !bits.is_null() => bitmap,
+            _ => {
+                DeleteDC(dc);
+                return None;
+            }
+        };
+        let previous = SelectObject(dc, bitmap);
+        let rect = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        paint_frame(hwnd, dc, &rect, width, height, &rect, state);
+        let _ = GdiFlush();
+        let len = (width as usize) * (height as usize) * 4;
+        let pixels = std::slice::from_raw_parts(bits as *const u8, len).to_vec();
+        SelectObject(dc, previous);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        Some(pixels)
+    }
+}
+
+/// Draws one complete frame of the popup into `hdc`, clipped to `dirty`.
+///
+/// Split from `paint_popup` so the same drawing can target an offscreen bitmap
+/// (`--render-png`) as well as the window's back buffer. `hwnd` is only read for
+/// interaction state: animation frame, hovered and pressed buttons, selection.
+fn paint_frame(
+    hwnd: HWND,
+    hdc: HDC,
+    rect: &RECT,
+    width: i32,
+    height: i32,
+    dirty: &RECT,
+    state: &AppState,
+) {
+    let rect = *rect;
+    unsafe {
         // The buffer DC outlives the paint, so its clip has to be scoped rather
         // than left behind for the next one.
         SaveDC(hdc);
         IntersectClipRect(hdc, dirty.left, dirty.top, dirty.right, dirty.bottom);
+        // The Windows 11 theme has its own Direct2D renderer; GDI is the
+        // fallback if Direct2D cannot be created.
+        if super::super::win11::is_windows11(&state.settings.theme)
+            && super::super::fluent::paint(hwnd, hdc, &rect, state)
+        {
+            RestoreDC(hdc, -1);
+            return;
+        }
         let palette = theme_palette(&state.settings.theme);
         let recipe_palette = recipe_detail_palette(&state.settings.theme, &palette);
         fill_solid_rect(hdc, &rect, palette.bg_color);
@@ -73,6 +173,19 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
             style: border_style_for_theme(&state.settings.theme),
             color: palette.border_color,
         };
+        let notice_bg_color = if super::super::win11::is_windows11(&state.settings.theme) {
+            recipe_palette.bg_color
+        } else {
+            palette.selection_bg_color
+        };
+        let fluent_buttons = super::super::win11::is_windows11(&state.settings.theme).then(|| {
+            let tokens = super::super::win11::tokens(&state.settings.theme);
+            FluentButton {
+                hover: tokens.subtle_hover,
+                pressed: tokens.subtle_pressed,
+                radius: scale_px(4, scale.factor),
+            }
+        });
         let highlight_font = bold_font;
         let _old_font = SelectObject(hdc, normal_font);
 
@@ -106,6 +219,7 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
             pressed_button == Some(HeaderButtonAction::Prev),
             hovered_button == Some(HeaderButtonAction::Prev),
             border_edge,
+            fluent_buttons,
         );
         draw_header_button(
             hdc,
@@ -116,6 +230,7 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
             pressed_button == Some(HeaderButtonAction::Next),
             hovered_button == Some(HeaderButtonAction::Next),
             border_edge,
+            fluent_buttons,
         );
         draw_header_button(
             hdc,
@@ -126,6 +241,7 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
             false,
             hovered_button == Some(HeaderButtonAction::Close),
             border_edge,
+            fluent_buttons,
         );
         draw_header_marker_rail(
             hdc,
@@ -133,8 +249,15 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
             &state.settings,
             &scale,
             palette.header_title_color,
-            marker_inactive_color(&palette),
+            if fluent_buttons.is_some() {
+                // PipsPager's `ControlStrongFillColorDefault`: the same alpha
+                // as tertiary text.
+                super::super::win11::tokens(&state.settings.theme).text_tertiary
+            } else {
+                marker_inactive_color(&palette)
+            },
             MarkerTrail::from_frame(animation.as_ref()),
+            fluent_buttons.is_some(),
         );
 
         let divider_rect = RECT {
@@ -185,6 +308,7 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
                             suffix_highlight_color: layer_suffix_highlight,
                             favorite_highlight_color: layer_favorites,
                             selection_bg_color: palette.selection_bg_color,
+                            notice_bg_color: notice_bg_color,
                             recipe_bg_color: recipe_palette.bg_color,
                             recipe_border_color: recipe_palette.border_color,
                             recipe_label_color: recipe_palette.label_color,
@@ -257,6 +381,7 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
                             suffix_highlight_color: layer_suffix_highlight,
                             favorite_highlight_color: layer_favorites,
                             selection_bg_color: palette.selection_bg_color,
+                            notice_bg_color: notice_bg_color,
                             recipe_bg_color: recipe_palette.bg_color,
                             recipe_border_color: recipe_palette.border_color,
                             recipe_label_color: recipe_palette.label_color,
@@ -367,6 +492,7 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
                             suffix_highlight_color: old_suffix_highlight,
                             favorite_highlight_color: old_favorites,
                             selection_bg_color: palette.selection_bg_color,
+                            notice_bg_color: notice_bg_color,
                             recipe_bg_color: recipe_palette.bg_color,
                             recipe_border_color: recipe_palette.border_color,
                             recipe_label_color: recipe_palette.label_color,
@@ -412,6 +538,7 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
                             suffix_highlight_color: new_suffix_highlight,
                             favorite_highlight_color: new_favorites,
                             selection_bg_color: palette.selection_bg_color,
+                            notice_bg_color: notice_bg_color,
                             recipe_bg_color: recipe_palette.bg_color,
                             recipe_border_color: recipe_palette.border_color,
                             recipe_label_color: recipe_palette.label_color,
@@ -482,6 +609,7 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
                     suffix_highlight_color: palette.suffix_highlight_color,
                     favorite_highlight_color: palette.favorite_highlight_color,
                     selection_bg_color: palette.selection_bg_color,
+                    notice_bg_color: notice_bg_color,
                     recipe_bg_color: recipe_palette.bg_color,
                     recipe_border_color: recipe_palette.border_color,
                     recipe_label_color: recipe_palette.label_color,
@@ -523,18 +651,6 @@ pub(in crate::popup) fn paint_popup(hwnd: HWND, state: &AppState) {
         SelectObject(hdc, _old_font);
         // The fonts are shared and outlive this paint; see `create_fonts`.
         RestoreDC(hdc, -1);
-        let _ = BitBlt(
-            paint_hdc,
-            dirty.left,
-            dirty.top,
-            dirty.right - dirty.left,
-            dirty.bottom - dirty.top,
-            hdc,
-            dirty.left,
-            dirty.top,
-            SRCCOPY,
-        );
-        EndPaint(hwnd, &ps);
     }
 }
 
@@ -645,6 +761,9 @@ struct DrawLayerParams<'a> {
     suffix_highlight_color: COLORREF,
     favorite_highlight_color: COLORREF,
     selection_bg_color: COLORREF,
+    /// Fill behind a closure notice. The selection tint everywhere but the
+    /// Windows 11 theme, which uses its card surface (an InfoBar is neutral).
+    notice_bg_color: COLORREF,
     recipe_bg_color: COLORREF,
     recipe_border_color: COLORREF,
     recipe_label_color: COLORREF,
@@ -809,7 +928,7 @@ fn draw_content_layer(hdc: HDC, title: &str, lines: &[Line], params: DrawLayerPa
             // Rows are filled one at a time as they are drawn, which works
             // because consecutive rows advance by exactly `line_height` and so
             // meet with no seam.
-            Line::GroupStart { offer } => {
+            Line::GroupStart { offer, .. } => {
                 band = params.group_band_color.filter(|_| *offer && !dim_line);
             }
             Line::Heading(text) => {
@@ -841,6 +960,7 @@ fn draw_content_layer(hdc: HDC, title: &str, lines: &[Line], params: DrawLayerPa
                 hours,
                 hours_status,
                 stale,
+                ..
             } => {
                 y = draw_date_time_line(
                     hdc,
@@ -964,7 +1084,7 @@ fn draw_content_layer(hdc: HDC, title: &str, lines: &[Line], params: DrawLayerPa
                     params.content_width,
                     params.line_height,
                     params.normal_font,
-                    params.selection_bg_color,
+                    params.notice_bg_color,
                     if dim_line {
                         stale_dim_color
                     } else {
@@ -988,6 +1108,7 @@ fn draw_content_layer(hdc: HDC, title: &str, lines: &[Line], params: DrawLayerPa
                 suffix_segments,
                 recipe_key,
                 ingredient_alert,
+                ..
             } => {
                 // The item's first row, filled before the bullet, price prefix
                 // or text go into it. Later rows fill themselves as they wrap.
@@ -1078,7 +1199,13 @@ fn draw_content_layer(hdc: HDC, title: &str, lines: &[Line], params: DrawLayerPa
                         }
                         suffix_width += text_width(hdc, segment);
                     }
-                    let suffix_gap = suffix_gap_width(hdc, params.normal_font);
+                    // No gap without a suffix: the fit check above leaves it
+                    // out too, and counting it here clipped names that fit.
+                    let suffix_gap = if suffix_segments.is_empty() {
+                        0
+                    } else {
+                        suffix_gap_width(hdc, params.normal_font)
+                    };
                     let max_main = (params.content_width
                         - bullet_width
                         - prefix_width
@@ -1679,8 +1806,9 @@ fn draw_header_marker_rail(
     active_color: COLORREF,
     inactive_color: COLORREF,
     trail: Option<MarkerTrail>,
+    fluent_pips: bool,
 ) {
-    let restaurants = available_restaurants(settings.enable_antell_restaurants);
+    let restaurants = available_restaurants(&settings);
     if restaurants.len() <= 1 || settings.show_restaurant_index_numbers {
         return;
     }
@@ -1690,6 +1818,26 @@ fn draw_header_marker_rail(
         .unwrap_or(0);
     let hit_rects = header_marker_rects(width, settings, scale);
     let (inactive_size, active_size) = header_marker_sizes(scale);
+
+    if fluent_pips {
+        // PipsPager: filled dots, the current one larger and in the primary
+        // ink. No dithered trail; that is the pixel themes' motion language.
+        for (idx, hit_rect) in hit_rects.iter().enumerate() {
+            let active = idx == active_index;
+            // PipsPager's 4px and 6px dots, a step up because this rail is
+            // also a click target. The glyph fills about its em square.
+            let px = scale_px(if active { 7 } else { 5 }, scale.factor);
+            draw_icon_glyph(
+                hdc,
+                super::super::win11::GLYPH_CIRCLE_FILL,
+                px,
+                (hit_rect.left + hit_rect.right) / 2,
+                (hit_rect.top + hit_rect.bottom) / 2,
+                if active { active_color } else { inactive_color },
+            );
+        }
+        return;
+    }
 
     for (idx, hit_rect) in hit_rects.iter().enumerate() {
         let active = idx == active_index;

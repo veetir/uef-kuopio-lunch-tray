@@ -32,9 +32,21 @@ pub struct Settings {
     pub highlight_veg: bool,
     pub highlight_lactose_free: bool,
     pub animations_enabled: bool,
+    /// Shows the lunch hours as what they mean right now ("Open until
+    /// 14:00") instead of as published ("10:30–14:00"), as the mac app can.
+    pub hours_as_status: bool,
     pub enable_antell_restaurants: bool,
+    /// Every restaurant the user has seen, in their order. Restaurants the API
+    /// drops stay here, so one that returns keeps its place and visibility.
+    pub restaurant_order: Vec<String>,
+    /// Restaurants left out of the menu, by id.
+    pub hidden_restaurants: Vec<String>,
     pub enable_logging: bool,
     pub last_updated_epoch_ms: i64,
+    /// Whether the first-time setup has been finished or dismissed. Missing
+    /// from every settings file written before setup existed, so existing
+    /// installs see it once too.
+    pub has_completed_setup: bool,
 }
 
 impl Default for Settings {
@@ -57,9 +69,13 @@ impl Default for Settings {
             highlight_veg: false,
             highlight_lactose_free: false,
             animations_enabled: true,
+            hours_as_status: false,
             enable_antell_restaurants: true,
+            restaurant_order: Vec::new(),
+            hidden_restaurants: Vec::new(),
             enable_logging: false,
             last_updated_epoch_ms: 0,
+            has_completed_setup: false,
         }
     }
 }
@@ -155,8 +171,12 @@ struct RawSettings {
     highlight_veg: Option<bool>,
     highlight_lactose_free: Option<bool>,
     animations_enabled: Option<bool>,
+    hours_as_status: Option<bool>,
+    restaurant_order: Option<Vec<String>>,
+    hidden_restaurants: Option<Vec<String>>,
     enable_logging: Option<bool>,
     last_updated_epoch_ms: Option<i64>,
+    has_completed_setup: Option<bool>,
 }
 
 fn decode_settings(data: &str) -> anyhow::Result<Settings> {
@@ -232,12 +252,16 @@ fn decode_settings(data: &str) -> anyhow::Result<Settings> {
         animations_enabled: raw
             .animations_enabled
             .unwrap_or(defaults.animations_enabled),
+        hours_as_status: raw.hours_as_status.unwrap_or(defaults.hours_as_status),
         // Antell is always enabled; keep the field for backward-compatible settings serialization.
         enable_antell_restaurants: true,
+        restaurant_order: raw.restaurant_order.unwrap_or_default(),
+        hidden_restaurants: raw.hidden_restaurants.unwrap_or_default(),
         enable_logging: raw.enable_logging.unwrap_or(defaults.enable_logging),
         last_updated_epoch_ms: raw
             .last_updated_epoch_ms
             .unwrap_or(defaults.last_updated_epoch_ms),
+        has_completed_setup: raw.has_completed_setup.unwrap_or(false),
     })
 }
 
@@ -248,6 +272,9 @@ fn decode_settings(data: &str) -> anyhow::Result<Settings> {
 /// the file so that menu check-marks match correctly.
 pub fn normalize_theme(value: &str) -> String {
     match value.to_ascii_lowercase().as_str() {
+        "windows11" | "windows 11" | "win11" | "fluent" => "windows11".to_string(),
+        "windows11-light" => "windows11-light".to_string(),
+        "windows11-dark" => "windows11-dark".to_string(),
         "light" => "light".to_string(),
         "dark" => "dark".to_string(),
         "grandpa" | "windows 95" | "win95" => "grandpa".to_string(),

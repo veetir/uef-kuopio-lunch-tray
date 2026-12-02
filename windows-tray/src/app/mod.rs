@@ -148,13 +148,13 @@ pub enum FetchApplyOutcome {
 impl App {
     /// Creates a new application state container with persisted settings loaded.
     pub fn new() -> Self {
-        let settings = load_settings();
+        let mut settings = load_settings();
         set_log_enabled(settings.enable_logging);
+        if crate::restaurant::reconcile(&mut settings) {
+            let _ = save_settings(&settings);
+        }
         let state = AppState {
-            provider: restaurant_for_code(
-                &settings.restaurant_code,
-                settings.enable_antell_restaurants,
-            )
+            provider: restaurant_for_code(&settings.restaurant_code)
             .provider,
             settings,
             status: FetchStatus::Idle,
@@ -274,8 +274,8 @@ fn request_state_key(code: &str, effective_language: &str) -> String {
     format!("{}|{}", code, effective_language)
 }
 
-fn fetch_target_for_code(settings: &Settings, code: &str, enable_antell: bool) -> FetchTarget {
-    let restaurant = restaurant_for_code(code, enable_antell);
+fn fetch_target_for_code(settings: &Settings, code: &str) -> FetchTarget {
+    let restaurant = restaurant_for_code(code);
     let effective_language = effective_fetch_language(restaurant, &settings.language);
     FetchTarget {
         restaurant,
@@ -285,8 +285,8 @@ fn fetch_target_for_code(settings: &Settings, code: &str, enable_antell: bool) -
     }
 }
 
-fn fetch_target_for_values(code: &str, language: &str, enable_antell: bool) -> FetchTarget {
-    let restaurant = restaurant_for_code(code, enable_antell);
+fn fetch_target_for_values(code: &str, language: &str) -> FetchTarget {
+    let restaurant = restaurant_for_code(code);
     let effective_language = effective_fetch_language(restaurant, language);
     FetchTarget {
         restaurant,
@@ -450,14 +450,14 @@ mod tests {
 
     #[test]
     fn request_state_key_uses_requested_api_language() {
-        let target = fetch_target_for_values("caari", "en", true);
+        let target = fetch_target_for_values("caari", "en");
         assert_eq!(target.effective_language, "en");
         assert_eq!(target.key, "caari|en");
     }
 
     #[test]
     fn refresh_need_marks_missing_payload_as_missing_cache() {
-        let target = fetch_target_for_values("0437", "fi", true);
+        let target = fetch_target_for_values("0437", "fi");
         assert_eq!(
             refresh_need_for_target(&target, 1440, "", false, false, now_epoch_ms()),
             Some(RefreshNeed::MissingCache)
@@ -466,7 +466,7 @@ mod tests {
 
     #[test]
     fn refresh_need_marks_old_payload_date_as_stale() {
-        let target = fetch_target_for_values("0437", "fi", true);
+        let target = fetch_target_for_values("0437", "fi");
         assert_eq!(
             refresh_need_for_target(&target, 1440, "2001-01-01", true, false, now_epoch_ms()),
             Some(RefreshNeed::StaleDate)
@@ -475,7 +475,7 @@ mod tests {
 
     #[test]
     fn refresh_need_marks_old_api_generation_as_stale() {
-        let target = fetch_target_for_values("0437", "fi", true);
+        let target = fetch_target_for_values("0437", "fi");
         assert_eq!(
             refresh_need_for_target(&target, 1440, &today_key(), true, true, now_epoch_ms()),
             Some(RefreshNeed::ApiStale)

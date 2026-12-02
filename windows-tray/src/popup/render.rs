@@ -26,7 +26,8 @@ use super::*;
 mod layer;
 mod text;
 
-pub(super) use layer::{paint_popup, release_back_buffer};
+pub(super) use layer::{paint_popup, release_back_buffer, render_offscreen};
+pub(super) use text::favorite_match_ranges;
 
 #[cfg(feature = "bench")]
 pub(in crate::popup) fn bench_favorite_match_range_count(

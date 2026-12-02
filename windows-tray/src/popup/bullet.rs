@@ -47,6 +47,8 @@ pub(super) fn bullet_style_for_theme(theme: &str) -> BulletStyle {
         "teletext1" | "teletext2" => BulletStyle::Square,
         "amber" | "green" => BulletStyle::Diamond,
         "light" => BulletStyle::Square,
+        // Fluent lists separate items with space, not marks.
+        "windows11" | "windows11-light" | "windows11-dark" => BulletStyle::None,
         _ => crate::custom_themes::find_custom_theme(theme)
             .and_then(|custom| BulletStyle::from_name(custom.bullet.name()))
             .unwrap_or(BulletStyle::Triangle),

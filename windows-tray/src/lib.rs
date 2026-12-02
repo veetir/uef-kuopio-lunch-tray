@@ -11,6 +11,8 @@ pub mod popup;
 pub mod restaurant;
 pub mod settings;
 #[cfg(not(all(feature = "bench", not(windows))))]
+pub mod settings_window;
+#[cfg(not(all(feature = "bench", not(windows))))]
 pub mod startup;
 pub mod state;
 #[cfg(not(all(feature = "bench", not(windows))))]

@@ -6,10 +6,7 @@ impl App {
         let (restaurant, language) = {
             let state = self.state.lock().unwrap();
             (
-                restaurant_for_code(
-                    &state.settings.restaurant_code,
-                    state.settings.enable_antell_restaurants,
-                ),
+                restaurant_for_code(&state.settings.restaurant_code),
                 state.settings.language.clone(),
             )
         };
@@ -226,11 +223,7 @@ impl App {
 
     fn current_target(&self) -> FetchTarget {
         let state = self.state.lock().unwrap();
-        fetch_target_for_code(
-            &state.settings,
-            &state.settings.restaurant_code,
-            state.settings.enable_antell_restaurants,
-        )
+        fetch_target_for_code(&state.settings, &state.settings.restaurant_code)
     }
 
     fn start_refresh_for_code(
@@ -246,7 +239,7 @@ impl App {
             let mut settings = state.settings.clone();
             settings.restaurant_code = code.to_string();
             let target =
-                fetch_target_for_code(&settings, code, state.settings.enable_antell_restaurants);
+                fetch_target_for_code(&settings, code);
             let is_current = state.settings.restaurant_code == code;
             if is_current && options.mark_loading_when_empty && state.raw_payload.is_empty() {
                 state.status = FetchStatus::Loading;
@@ -373,7 +366,7 @@ impl App {
         }
         *self.last_prefetch_ms.lock().unwrap() = now;
 
-        let (settings, current_code, enable_antell) = {
+        let (settings, current_code) = {
             let mut state = self.state.lock().unwrap();
             if mark_loading_when_empty && state.raw_payload.is_empty() {
                 state.status = FetchStatus::Loading;
@@ -383,19 +376,34 @@ impl App {
             (
                 state.settings.clone(),
                 state.settings.restaurant_code.clone(),
-                state.settings.enable_antell_restaurants,
             )
         };
-        let allowed_codes: std::collections::HashSet<String> = available_restaurants(enable_antell)
-            .into_iter()
-            .map(|restaurant| restaurant.code.to_string())
-            .collect();
-        let current_target = fetch_target_for_code(&settings, &current_code, enable_antell);
+        let current_target = fetch_target_for_code(&settings, &current_code);
         let hwnd = self.hwnd_tray();
         let in_flight = Arc::clone(&self.snapshot_fetch_in_flight);
         let snapshot_context = FetchContext::new(FetchMode::Background, reason);
 
         std::thread::spawn(move || {
+            // The catalogue first, so a restaurant the API just added gets
+            // its menu cached in this same pass.
+            match api::fetch_catalog() {
+                Ok(true) => unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        hwnd,
+                        windows::Win32::UI::WindowsAndMessaging::WM_COMMAND,
+                        windows::Win32::Foundation::WPARAM(crate::tray::CMD_SETTINGS_CHANGED as usize),
+                        windows::Win32::Foundation::LPARAM(0),
+                    );
+                },
+                Ok(false) => {}
+                Err(err) => log_line(&format!("catalog result outcome=failure err={}", err)),
+            }
+            let mut shown = settings.clone();
+            crate::restaurant::reconcile(&mut shown);
+            let allowed_codes: std::collections::HashSet<String> = available_restaurants(&shown)
+                .into_iter()
+                .map(|restaurant| restaurant.code.to_string())
+                .collect();
             match api::fetch_daily_snapshot(&settings, &snapshot_context) {
                 Ok(mut results) => {
                     results.retain(|(code, _)| allowed_codes.contains(code));
@@ -404,7 +412,7 @@ impl App {
                     results.sort_by_key(|(code, _)| code != &current_code);
                     for (code, result) in results {
                         persist_result_cache_files(&code, &result, &[settings.language.as_str()]);
-                        let target = fetch_target_for_code(&settings, &code, enable_antell);
+                        let target = fetch_target_for_code(&settings, &code);
                         let context = FetchContext::new(
                             if code == current_code {
                                 FetchMode::Current
@@ -490,16 +498,15 @@ impl App {
         } = message;
         let now = now_epoch_ms();
 
-        let (current_code, current_language, enable_antell) = {
+        let (current_code, current_language) = {
             let state = self.state.lock().unwrap();
             (
                 state.settings.restaurant_code.clone(),
                 state.settings.language.clone(),
-                state.settings.enable_antell_restaurants,
             )
         };
         let current_target =
-            fetch_target_for_values(&current_code, &current_language, enable_antell);
+            fetch_target_for_values(&current_code, &current_language);
         let is_current_request = requested_code == current_code
             && requested_effective_language == current_target.effective_language;
         let alias_language = if is_current_request && current_language != requested_language {
@@ -776,7 +783,7 @@ impl App {
             state.settings.clone()
         };
         let today = today_key();
-        let restaurants = available_restaurants(settings.enable_antell_restaurants);
+        let restaurants = available_restaurants(&settings);
 
         let mut missing = false;
         let mut stale = false;

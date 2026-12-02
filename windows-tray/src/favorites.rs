@@ -105,6 +105,90 @@ pub fn toggle_ingredient_snippet(value: &str) -> anyhow::Result<bool> {
     }
 }
 
+/// Removes every saved snippet (favourite, or ingredient when `ingredient`)
+/// that shows up in `text` overlapping the byte range `selected`, so a
+/// drag across any part of a highlighted match takes it off again. Returns
+/// whether anything was removed.
+pub fn remove_overlapping(
+    text: &str,
+    selected: (usize, usize),
+    ingredient: bool,
+) -> anyhow::Result<bool> {
+    let favorites = load_favorites();
+    let list = if ingredient {
+        &favorites.ingredient_snippets
+    } else {
+        &favorites.snippets
+    };
+    let lower = text.to_lowercase();
+    let same_offsets = lower.len() == text.len();
+    let kept: Vec<String> = list
+        .iter()
+        .filter(|entry| {
+            let key = entry.to_lowercase();
+            !same_offsets
+                || key.is_empty()
+                || !lower.match_indices(&key).any(|(start, found)| {
+                    start < selected.1 && selected.0 < start + found.len()
+                })
+        })
+        .cloned()
+        .collect();
+    if kept.len() == list.len() {
+        return Ok(false);
+    }
+    if ingredient {
+        save_favorites(&favorites.snippets, &kept)?;
+    } else {
+        save_favorites(&kept, &favorites.ingredient_snippets)?;
+    }
+    Ok(true)
+}
+
+/// Removes one saved snippet by its exact (case-insensitive) text.
+pub fn remove_snippet(value: &str, ingredient: bool) -> anyhow::Result<()> {
+    let key = normalize_snippet(value).to_lowercase();
+    let favorites = load_favorites();
+    let keep = |list: &[String]| -> Vec<String> {
+        list.iter()
+            .filter(|entry| entry.to_lowercase() != key)
+            .cloned()
+            .collect()
+    };
+    if ingredient {
+        save_favorites(&favorites.snippets, &keep(&favorites.ingredient_snippets))
+    } else {
+        save_favorites(&keep(&favorites.snippets), &favorites.ingredient_snippets)
+    }
+}
+
+/// Adds a snippet if it isn't saved yet. Returns whether it was added.
+pub fn add_snippet(value: &str, ingredient: bool) -> anyhow::Result<bool> {
+    let normalized = normalize_snippet(value);
+    if normalized.is_empty() {
+        return Ok(false);
+    }
+    let favorites = load_favorites();
+    let list = if ingredient {
+        &favorites.ingredient_snippets
+    } else {
+        &favorites.snippets
+    };
+    let key = normalized.to_lowercase();
+    if list.iter().any(|entry| entry.to_lowercase() == key) {
+        return Ok(false);
+    }
+    let mut next = list.clone();
+    next.push(normalized);
+    let next = dedupe_normalized(next);
+    if ingredient {
+        save_favorites(&favorites.snippets, &next)?;
+    } else {
+        save_favorites(&next, &favorites.ingredient_snippets)?;
+    }
+    Ok(true)
+}
+
 fn save_favorites(snippets: &[String], ingredient_snippets: &[String]) -> anyhow::Result<()> {
     let dir = settings_dir();
     fs::create_dir_all(&dir).context("create settings dir for favorites")?;

@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTCLIENT, IDC_ARROW, IDC_HAND, IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING,
     MB_YESNO, WM_ACTIVATE, WM_APP, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED,
     WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+    WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_NCPAINT, WM_PAINT, WM_RBUTTONUP,
     WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
 };
 
@@ -74,6 +74,7 @@ pub fn register_window_classes(
             return Err(anyhow::anyhow!("RegisterClassExW for popup failed"));
         }
     }
+    crate::settings_window::register_class(hinstance)?;
     Ok(())
 }
 
@@ -171,6 +172,9 @@ pub unsafe extern "system" fn tray_wndproc(
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED => {
             tray::refresh_tray_icon(hwnd);
+            // Light/dark and accent changes arrive here; the Windows 11 theme
+            // re-reads them on its next paint.
+            popup::invalidate_system_theme();
             LRESULT(0)
         }
         WM_COMMAND => {
@@ -282,6 +286,7 @@ pub unsafe extern "system" fn tray_wndproc(
             if !app.is_null() {
                 let app_ref = &*(app);
                 app_ref.persist_settings();
+                crate::settings_window::close();
                 tray::remove_tray_icon(hwnd);
                 let _ = DestroyWindow(app_ref.hwnd_popup());
                 drop(Box::from_raw(app));
@@ -328,9 +333,22 @@ pub unsafe extern "system" fn popup_wndproc(
         // itself invisible, and reporting every hit as client suppresses the
         // resize edges that style would otherwise put around the popup. Skipped
         // in `--no-tray` mode, where the popup is a normal captioned window and
-        // both overrides would strip its title bar.
-        WM_NCCALCSIZE if wparam.0 != 0 && popup_is_frameless(hwnd) => LRESULT(0),
+        // both overrides would strip its title bar. Both forms of the message
+        // (wParam TRUE and FALSE) are answered: letting the FALSE form through
+        // gave the popup back a classic grey sizing frame now and then.
+        WM_NCCALCSIZE if popup_is_frameless(hwnd) => LRESULT(0),
         WM_NCHITTEST if popup_is_frameless(hwnd) => LRESULT(HTCLIENT as isize),
+        // Nothing of the frame is ever painted. Left to itself, Windows draws
+        // the classic grey sizing frame over the popup's edge when the popup
+        // loses focus (a double-click that closes it, say): through
+        // WM_NCACTIVATE, WM_NCPAINT, and uxtheme's undocumented
+        // WM_NCUAHDRAWCAPTION (0xAE) and WM_NCUAHDRAWFRAME (0xAF). An lParam
+        // of -1 lets WM_NCACTIVATE do its bookkeeping without the repaint.
+        WM_NCACTIVATE if popup_is_frameless(hwnd) => {
+            DefWindowProcW(hwnd, msg, wparam, LPARAM(-1))
+        }
+        WM_NCPAINT if popup_is_frameless(hwnd) => LRESULT(0),
+        0x00AE | 0x00AF if popup_is_frameless(hwnd) => LRESULT(0),
         WM_DPICHANGED => {
             let app = app_from_hwnd(hwnd);
             if !app.is_null() {
@@ -382,6 +400,9 @@ pub unsafe extern "system" fn popup_wndproc(
                 apply_popup_cursor(hwnd, &settings, x, y);
                 return LRESULT(0);
             }
+            if popup::toggle_recipe_info_at(hwnd, x, y) {
+                return LRESULT(0);
+            }
             if popup::begin_text_selection(hwnd, x, y) {
                 return LRESULT(0);
             }
@@ -420,6 +441,10 @@ pub unsafe extern "system" fn popup_wndproc(
                     app.persist_settings();
                     let state = app.snapshot();
                     popup::begin_close_animation(hwnd, &state);
+                }
+                0x26 | 0x28 => {
+                    let notches = if key == 0x26 { 1.0 } else { -1.0 };
+                    popup::scroll_menu(hwnd, notches);
                 }
                 0x25 | 0x41 => {
                     if !keydown_is_repeat(lparam) {
@@ -503,6 +528,20 @@ pub unsafe extern "system" fn popup_wndproc(
                         popup::begin_close_animation(hwnd, &state);
                         return LRESULT(0);
                     }
+                    popup::HeaderButtonAction::Refresh => {
+                        app.refresh_current_manually();
+                        popup::request_repaint(hwnd);
+                    }
+                    popup::HeaderButtonAction::Website => {
+                        app.open_restaurant_page();
+                    }
+                    popup::HeaderButtonAction::Settings => {
+                        app.persist_settings();
+                        let state = app.snapshot();
+                        popup::begin_close_animation(hwnd, &state);
+                        crate::settings_window::open(app, popup::PageKind::Settings);
+                        return LRESULT(0);
+                    }
                 }
             } else if let Some(index) = popup::header_marker_index_at(hwnd, &settings, x, y) {
                 select_popup_restaurant_index(hwnd, app, index);
@@ -559,6 +598,12 @@ pub unsafe extern "system" fn popup_wndproc(
             if popup::scroll_recipe_detail_at(hwnd, point.x, point.y, delta) {
                 return LRESULT(0);
             }
+            // The Windows 11 panel has a fixed size, so as on the mac the
+            // wheel scrolls the menu; the header buttons switch restaurants.
+            if popup::menu_scrolls(&app.snapshot().settings) {
+                popup::scroll_menu(hwnd, delta as f32 / 120.0);
+                return LRESULT(0);
+            }
             if delta > 0 {
                 cycle_popup_restaurant(hwnd, app, -1);
             } else if delta < 0 {
@@ -576,6 +621,10 @@ pub unsafe extern "system" fn popup_wndproc(
             }
             if wparam.0 == popup::POPUP_HEADER_PRESS_TIMER_ID {
                 popup::tick_header_button_press(hwnd);
+                return LRESULT(0);
+            }
+            if wparam.0 == popup::POPUP_HOURS_PEEK_TIMER_ID {
+                popup::end_hours_peek(hwnd);
                 return LRESULT(0);
             }
             LRESULT(0)
@@ -627,7 +676,7 @@ fn keydown_is_repeat(lparam: LPARAM) -> bool {
 
 fn select_popup_restaurant_index(hwnd: HWND, app: &App, index: usize) {
     let old_state = app.snapshot();
-    let restaurants = available_restaurants(old_state.settings.enable_antell_restaurants);
+    let restaurants = available_restaurants(&old_state.settings);
     let old_index = restaurants
         .iter()
         .position(|restaurant| restaurant.code == old_state.settings.restaurant_code)
@@ -659,6 +708,24 @@ fn select_popup_restaurant_index(hwnd: HWND, app: &App, index: usize) {
 
 fn handle_command(hwnd: HWND, app: &App, cmd: u16) {
     match cmd {
+        tray::CMD_OPEN_POPUP => unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                hwnd,
+                WM_APP_SHOW_EXISTING,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        },
+        tray::CMD_OPEN_SETTINGS => {
+            crate::settings_window::open(app, popup::PageKind::Settings);
+        }
+        tray::CMD_SETTINGS_CHANGED => {
+            if app.reconcile_restaurants() {
+                let _ = app.load_cache_for_current();
+                app.maybe_refresh_on_selection();
+            }
+            popup::invalidate_layout_budget_cache();
+        }
         tray::CMD_LANGUAGE_FI => {
             app.set_language("fi");
             let _ = app.load_cache_for_current();
@@ -763,6 +830,13 @@ fn handle_command(hwnd: HWND, app: &App, cmd: u16) {
         }
         tray::CMD_THEME_TELETEXT1 => {
             app.set_theme("teletext1");
+            if popup_is_visible(app.hwnd_popup()) {
+                let state = app.snapshot();
+                popup::resize_popup_keep_position(app.hwnd_popup(), &state);
+            }
+        }
+        tray::CMD_THEME_WINDOWS11 => {
+            app.set_theme("windows11");
             if popup_is_visible(app.hwnd_popup()) {
                 let state = app.snapshot();
                 popup::resize_popup_keep_position(app.hwnd_popup(), &state);

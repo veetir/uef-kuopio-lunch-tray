@@ -31,10 +31,18 @@ fn apply_popup_shadow(hwnd: HWND, theme: &str) {
             return;
         }
 
+        // The Windows 11 theme takes the system's own flyout chrome: rounded
+        // corners and the thin system border, both anti-aliased by DWM.
+        let native = super::super::win11::is_windows11(theme);
+
         // A sizing frame otherwise earns a 1px system border along every edge,
         // drawn in the accent colour. Windows 11 lets us decline it; on Windows
         // 10 the call fails harmlessly and the line stays.
-        let border = DWMWA_COLOR_NONE;
+        let border = if native {
+            windows::Win32::Graphics::Dwm::DWMWA_COLOR_DEFAULT
+        } else {
+            DWMWA_COLOR_NONE
+        };
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_BORDER_COLOR,
@@ -44,7 +52,11 @@ fn apply_popup_shadow(hwnd: HWND, theme: &str) {
 
         // Windows 11 rounds the corners of any window with a sizing frame,
         // which would be badly wrong on the retro themes.
-        let corner = DWMWCP_DONOTROUND;
+        let corner = if native {
+            windows::Win32::Graphics::Dwm::DWMWCP_ROUND
+        } else {
+            DWMWCP_DONOTROUND
+        };
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -74,6 +86,37 @@ fn apply_popup_shadow(hwnd: HWND, theme: &str) {
     }
 }
 
+/// Puts the popup's frame back out of sight if it ever came back.
+///
+/// The sizing frame is there only for the shadow, and `WM_NCCALCSIZE` hands
+/// all of it to the client area. Should Windows still have laid a frame out
+/// (the client area is smaller than the window), recalculating the frame
+/// fixes it before anyone sees the grey border.
+unsafe fn ensure_no_visible_frame(hwnd: HWND) {
+    let mut window = RECT::default();
+    let mut client = RECT::default();
+    if GetWindowRect(hwnd, &mut window).is_err() || GetClientRect(hwnd, &mut client).is_err() {
+        return;
+    }
+    let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+    if style & WS_CAPTION.0 != 0 {
+        return;
+    }
+    if client.right - client.left != window.right - window.left
+        || client.bottom - client.top != window.bottom - window.top
+    {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND(0),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
 pub(in crate::popup) fn show_popup(hwnd: HWND, state: &AppState) {
     unsafe {
         apply_popup_shadow(hwnd, &state.settings.theme);
@@ -83,6 +126,7 @@ pub(in crate::popup) fn show_popup(hwnd: HWND, state: &AppState) {
         let (width, height) = constrain_size_to_work_area_near_point(width, height, cursor);
         let (x, y) = position_near_point(width, height, cursor);
         let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
+        ensure_no_visible_frame(hwnd);
         begin_open_animation(hwnd, state);
         request_repaint(hwnd);
     }
@@ -95,6 +139,7 @@ pub(in crate::popup) fn show_popup_at(hwnd: HWND, state: &AppState, anchor: POIN
         let (width, height) = constrain_size_to_work_area_near_point(width, height, anchor);
         let (x, y) = position_near_point(width, height, anchor);
         let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
+        ensure_no_visible_frame(hwnd);
         begin_open_animation(hwnd, state);
         request_repaint(hwnd);
     }
@@ -111,6 +156,7 @@ pub(in crate::popup) fn show_popup_for_tray_icon(hwnd: HWND, state: &AppState, t
         let (width, height) = constrain_size_to_work_area_near_tray_rect(width, height, tray_rect);
         let (x, y) = position_near_tray_rect(width, height, tray_rect, scale.anchor_gap);
         let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
+        ensure_no_visible_frame(hwnd);
         begin_open_animation(hwnd, state);
         request_repaint(hwnd);
     }
@@ -185,7 +231,7 @@ pub(in crate::popup) fn header_marker_rects(
     if settings.show_restaurant_index_numbers {
         return Vec::new();
     }
-    let count = available_restaurants(settings.enable_antell_restaurants).len();
+    let count = available_restaurants(&settings).len();
     if count <= 1 {
         return Vec::new();
     }
@@ -259,7 +305,7 @@ pub(in crate::popup) fn header_title_y(
 }
 
 pub(in crate::popup) fn header_title(state: &AppState) -> String {
-    let list = available_restaurants(state.settings.enable_antell_restaurants);
+    let list = available_restaurants(&state.settings);
     if list.is_empty() {
         return "LunchTray".to_string();
     }
@@ -269,23 +315,23 @@ pub(in crate::popup) fn header_title(state: &AppState) -> String {
         .position(|entry| entry.code == state.settings.restaurant_code)
         .unwrap_or(0);
     if state.settings.show_restaurant_index_numbers {
-        format!("{} ({}/{})", list[index].name, index + 1, list.len())
+        format!("{} ({}/{})", list[index].display_name(&state.settings.language), index + 1, list.len())
     } else {
-        list[index].name.to_string()
+        list[index].display_name(&state.settings.language).to_string()
     }
 }
 
 fn max_header_title_width(hdc: HDC, font: HFONT, settings: &Settings) -> i32 {
-    let list = available_restaurants(settings.enable_antell_restaurants);
+    let list = available_restaurants(&settings);
     if list.is_empty() {
         return text_width_with_font(hdc, font, "LunchTray");
     }
     let mut max_width = 0;
     for (idx, restaurant) in list.iter().enumerate() {
         let title = if settings.show_restaurant_index_numbers {
-            format!("{} ({}/{})", restaurant.name, idx + 1, list.len())
+            format!("{} ({}/{})", restaurant.display_name(&settings.language), idx + 1, list.len())
         } else {
-            restaurant.name.to_string()
+            restaurant.display_name(&settings.language).to_string()
         };
         max_width = max(max_width, text_width_with_font(hdc, font, &title));
     }
@@ -318,7 +364,7 @@ fn resolve_target_content_width(
         .clamp(min_content_width, max_content_width)
 }
 
-fn desired_size(hwnd: HWND, state: &AppState) -> (i32, i32) {
+pub(in crate::popup) fn desired_size(hwnd: HWND, state: &AppState) -> (i32, i32) {
     unsafe {
         let hdc = windows::Win32::Graphics::Gdi::GetDC(hwnd);
         let dpi_y = GetDeviceCaps(hdc, LOGPIXELSY);
@@ -326,6 +372,16 @@ fn desired_size(hwnd: HWND, state: &AppState) -> (i32, i32) {
         if let Some(key) = desired_size_cache_key(state, dpi_y, expanded_recipe_key) {
             if let Some(size) = cached_desired_size(&key) {
                 windows::Win32::Graphics::Gdi::ReleaseDC(hwnd, hdc);
+                return size;
+            }
+        }
+
+        if super::super::win11::is_windows11(&state.settings.theme) {
+            if let Some(size) = super::super::fluent::desired_size(state, dpi_y) {
+                windows::Win32::Graphics::Gdi::ReleaseDC(hwnd, hdc);
+                if let Some(key) = desired_size_cache_key(state, dpi_y, expanded_recipe_key) {
+                    update_desired_size_cache(key, size);
+                }
                 return size;
             }
         }
@@ -439,6 +495,7 @@ struct CachedFonts {
     height_normal: i32,
     height_small: i32,
     face: String,
+    bold_weight: i32,
     fonts: (HFONT, HFONT, HFONT, HFONT, HFONT),
 }
 
@@ -462,6 +519,7 @@ pub(in crate::popup) fn create_fonts(
     let height_normal = -MulDiv(scale_px(12, scale_factor).max(8), BASE_DPI, 72);
     let height_small = -MulDiv(scale_px(10, scale_factor).max(7), BASE_DPI, 72);
     let face = theme_font_family(theme);
+    let bold_weight = super::super::theme::theme_bold_weight(theme);
 
     let cached = POPUP_FONTS.with(|cache| {
         cache
@@ -471,6 +529,7 @@ pub(in crate::popup) fn create_fonts(
                 entry.height_normal == height_normal
                     && entry.height_small == height_small
                     && entry.face == face
+                    && entry.bold_weight == bold_weight
             })
             .map(|entry| entry.fonts)
     });
@@ -478,7 +537,7 @@ pub(in crate::popup) fn create_fonts(
         return fonts;
     }
 
-    let fonts = build_fonts(hdc, height_normal, height_small, face);
+    let fonts = build_fonts(hdc, height_normal, height_small, face, bold_weight);
     POPUP_FONTS.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() < POPUP_FONT_CACHE_LIMIT {
@@ -486,6 +545,7 @@ pub(in crate::popup) fn create_fonts(
                 height_normal,
                 height_small,
                 face: face.to_string(),
+                bold_weight,
                 fonts,
             });
         }
@@ -498,6 +558,7 @@ fn build_fonts(
     height_normal: i32,
     height_small: i32,
     face: &str,
+    bold_weight: i32,
 ) -> (HFONT, HFONT, HFONT, HFONT, HFONT) {
     unsafe {
         let face = to_wstring(face);
@@ -523,7 +584,7 @@ fn build_fonts(
             0,
             0,
             0,
-            700,
+            bold_weight,
             0,
             0,
             0,
@@ -539,7 +600,7 @@ fn build_fonts(
             0,
             0,
             0,
-            700,
+            bold_weight,
             1,
             0,
             0,
@@ -571,7 +632,7 @@ fn build_fonts(
             0,
             0,
             0,
-            700,
+            bold_weight,
             0,
             0,
             0,

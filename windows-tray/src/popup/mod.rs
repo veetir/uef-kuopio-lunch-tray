@@ -104,6 +104,40 @@ static POPUP_HEADER_HOVER: OnceLock<Mutex<Option<HeaderButtonHover>>> = OnceLock
 
 pub const POPUP_ANIM_TIMER_ID: usize = 100;
 pub const POPUP_HEADER_PRESS_TIMER_ID: usize = 101;
+pub const POPUP_HOURS_PEEK_TIMER_ID: usize = 102;
+/// How long a click on the hours shows them as published.
+const HOURS_PEEK_MS: u32 = 4000;
+
+/// Whether the hours are being shown as published for a moment, in place of
+/// the status format.
+static HOURS_PEEK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn hours_peeking() -> bool {
+    HOURS_PEEK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Peeks at the published hours, or ends the peek when one is showing, so a
+/// second click switches straight back.
+fn toggle_hours_peek(hwnd: HWND) {
+    let was = HOURS_PEEK.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+    unsafe {
+        if was {
+            let _ = KillTimer(hwnd, POPUP_HOURS_PEEK_TIMER_ID);
+        } else {
+            let _ = SetTimer(hwnd, POPUP_HOURS_PEEK_TIMER_ID, HOURS_PEEK_MS, None);
+        }
+    }
+}
+
+/// Ends a peek at the published hours (its timer ran out, or the popup hid).
+pub fn end_hours_peek(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(hwnd, POPUP_HOURS_PEEK_TIMER_ID);
+    }
+    if HOURS_PEEK.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        request_repaint(hwnd);
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 struct PopupScale {
@@ -129,7 +163,7 @@ struct PopupLineBudgetKey {
     theme: String,
     widget_scale: String,
     dpi_y: i32,
-    enable_antell_restaurants: bool,
+    restaurant_selection: String,
     show_prices: bool,
     show_student_price: bool,
     show_staff_price: bool,
@@ -140,6 +174,7 @@ struct PopupLineBudgetKey {
     highlight_gluten_free: bool,
     highlight_veg: bool,
     highlight_lactose_free: bool,
+    hours_as_status: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,7 +207,7 @@ struct PopupDesiredSizeKey {
     stale_network_error: bool,
     stale_date: bool,
     expanded_recipe_key: Option<RecipeExpansionKey>,
-    enable_antell_restaurants: bool,
+    restaurant_selection: String,
     /// Index numbers append " (n/total)" to every title, which widens the
     /// header and so the popup. Without it in the key, sizes cached before the
     /// setting was toggled are served alongside freshly computed ones and the
@@ -192,6 +227,7 @@ struct PopupDesiredSizeKey {
     highlight_gluten_free: bool,
     highlight_veg: bool,
     highlight_lactose_free: bool,
+    hours_as_status: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -214,15 +250,27 @@ enum Line {
     /// that restaurants like Sorrento and Hyvä Huomen carry above the day's
     /// dishes. A theme may band those, and since offers sort first and emit no
     /// caption, consecutive ones fill into a single seamless block.
+    ///
+    /// `price` and `category` describe the group on their own for renderers
+    /// that lay groups out themselves (the Windows 11 theme puts the price on
+    /// its own line and the category under the dishes, as the mac app does);
+    /// the GDI themes read the `Heading`/`Subheading`/prefix lines instead.
     GroupStart {
         offer: bool,
+        price: Option<String>,
+        category: String,
     },
     Heading(String),
     DateTime {
+        /// The menu's date, `yyyy-mm-dd`.
+        iso: String,
         date: String,
         hours: String,
         hours_status: HoursStatus,
         stale: bool,
+        /// The hours show the status format, and a click peeks at the
+        /// published hours.
+        peekable: bool,
     },
     Subheading {
         text: String,
@@ -240,6 +288,9 @@ enum Line {
         suffix_segments: Vec<(String, bool)>,
         recipe_key: Option<RecipeExpansionKey>,
         ingredient_alert: bool,
+        /// A side dish rather than the group's main dish: drawn lighter and
+        /// indented by the Windows 11 theme.
+        is_side: bool,
     },
     RecipeDetail {
         rows: Vec<RecipeDetailRow>,
@@ -266,6 +317,9 @@ struct RecipeDetailRow {
     label: String,
     value: String,
     selectable: bool,
+    /// Nutrition as (amount, name) pairs, for renderers that lay it out as
+    /// a grid; `value` keeps the one-line form. Empty for other rows.
+    cells: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -332,6 +386,8 @@ struct PopupSelectionState {
     layout: Option<SelectableLayout>,
     drag: Option<SelectionDrag>,
     expanded_recipe_key: Option<RecipeExpansionKey>,
+    /// The open dish whose long ingredient list was opened in full.
+    ingredients_in_full: Option<RecipeExpansionKey>,
     recipe_scroll_offset_px: i32,
 }
 
@@ -408,6 +464,9 @@ pub enum HeaderButtonAction {
     Prev,
     Next,
     Close,
+    Refresh,
+    Website,
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -443,15 +502,52 @@ mod brush;
 mod bullet;
 mod content;
 mod dither;
+mod fluent;
 mod gdi;
 mod interaction;
 mod layout;
+mod page;
 mod render;
+mod snapshot;
 mod theme;
+mod win11;
+
+/// Drops the cached Windows app mode and accent palette.
+///
+/// Call on `WM_SETTINGCHANGE`; the Windows 11 theme re-reads both on its next
+/// paint, so the popup follows a light/dark or accent switch.
+pub fn invalidate_system_theme() {
+    win11::invalidate_system_state();
+}
+
+/// Makes the popup re-read the saved favourites on its next paint.
+pub fn favorites_changed() {
+    content::invalidate_favorites_cache();
+}
+
+pub use page::{
+    page_chrome, paint_page, PageAction, PageKind, PagePaint, PageView, PriceChoice, PAGE_HEIGHT,
+    PAGE_SCROLL_STEP, PAGE_WIDTH, SETTINGS_TABS, SETUP_STEPS,
+};
+pub use theme::BUILT_IN_THEMES;
+
+/// Renders the popup for `state` offscreen and writes it to `path` as a PNG.
+///
+/// Uses the size the popup would pick when shown. `hwnd` must be a created
+/// popup window; it does not need to be visible. Returns `(width, height)`.
+pub fn render_png(
+    hwnd: HWND,
+    state: &AppState,
+    path: &std::path::Path,
+) -> anyhow::Result<(i32, i32)> {
+    snapshot::render_png(hwnd, state, path)
+}
 
 use brush::fill_solid_rect;
 use gdi::*;
 use windows::Win32::Graphics::Gdi::{HBITMAP, HGDIOBJ};
+
+pub use snapshot::render_page_png;
 
 /// Shows the popup near the current cursor location.
 pub fn show_popup(hwnd: HWND, state: &AppState) {
@@ -480,7 +576,25 @@ pub fn invalidate_layout_budget_cache() {
 
 /// Hides the popup immediately without animation.
 pub fn hide_popup(hwnd: HWND) {
+    fluent::reset_scroll();
     layout::hide_popup(hwnd);
+}
+
+/// Whether the popup's menu scrolls inside a fixed panel (the Windows 11
+/// look) rather than growing to fit, which decides what the wheel does.
+pub fn menu_scrolls(settings: &Settings) -> bool {
+    win11::is_windows11(&settings.theme)
+}
+
+/// Scrolls the fixed-size menu by wheel notches (positive is up) and
+/// repaints. Returns false when there is nothing further to scroll.
+pub fn scroll_menu(hwnd: HWND, notches: f32) -> bool {
+    if fluent::scroll_by(hwnd, notches) {
+        request_repaint(hwnd);
+        true
+    } else {
+        false
+    }
 }
 
 /// Clears transient text selection and expanded recipe details for this popup.
@@ -546,10 +660,26 @@ pub fn cursor_kind_at(hwnd: HWND, settings: &Settings, x: i32, y: i32) -> PopupC
     if header_marker_index_at(hwnd, settings, x, y).is_some() {
         return PopupCursorKind::Hand;
     }
+    if win11::is_windows11(&settings.theme) && fluent::info_button_at(hwnd, x, y).is_some() {
+        return PopupCursorKind::Hand;
+    }
     interaction::content_cursor_kind_at(hwnd, x, y).unwrap_or(PopupCursorKind::Arrow)
 }
 
 /// Starts a text selection drag in the popup content area.
+/// Opens or closes a dish's details from its info button (Windows 11
+/// look). Returns true when the point was on one.
+pub fn toggle_recipe_info_at(hwnd: HWND, x: i32, y: i32) -> bool {
+    match fluent::info_button_at(hwnd, x, y) {
+        Some(fluent::InfoTarget::Recipe(key)) => interaction::toggle_recipe(key),
+        Some(fluent::InfoTarget::AllIngredients(key)) => interaction::show_all_ingredients(key),
+        Some(fluent::InfoTarget::Hours) => toggle_hours_peek(hwnd),
+        None => return false,
+    }
+    request_repaint(hwnd);
+    true
+}
+
 pub fn begin_text_selection(hwnd: HWND, x: i32, y: i32) -> bool {
     interaction::begin_text_selection(hwnd, x, y)
 }
@@ -601,6 +731,7 @@ pub fn collapse_recipe_detail_at(hwnd: HWND, x: i32, y: i32) -> bool {
 /// so without this it would outlive the window it was made for.
 pub fn release_back_buffer() {
     render::release_back_buffer();
+    fluent::release();
 }
 
 pub fn paint_popup(hwnd: HWND, state: &AppState) {

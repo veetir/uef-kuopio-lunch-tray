@@ -397,7 +397,7 @@ pub(super) fn segments_for_row(
     out
 }
 
-pub(super) fn favorite_match_ranges(
+pub(in crate::popup) fn favorite_match_ranges(
     text: &str,
     favorites: &FavoritesSnapshot,
 ) -> Vec<(usize, usize)> {
@@ -630,6 +630,148 @@ pub(super) fn draw_header_glyph(hdc: HDC, glyph: HeaderGlyph, rect: &RECT, color
     }
 }
 
+/// A Fluent subtle button: invisible at rest, a soft rounded fill on hover and
+/// press, and the mark drawn from the system icon font.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FluentButton {
+    pub(super) hover: COLORREF,
+    pub(super) pressed: COLORREF,
+    pub(super) radius: i32,
+}
+
+thread_local! {
+    /// Icon fonts by pixel height. Permanent for the same reason the text fonts
+    /// are: a handful of sizes per session, and handles are cheap to keep.
+    static ICON_FONTS: std::cell::RefCell<Vec<(i32, HFONT)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn icon_font(px: i32) -> HFONT {
+    if let Some(font) = ICON_FONTS.with(|fonts| {
+        fonts
+            .borrow()
+            .iter()
+            .find(|(size, _)| *size == px)
+            .map(|(_, font)| *font)
+    }) {
+        return font;
+    }
+    let face = to_wstring(super::super::win11::icon_font_family());
+    let font = unsafe {
+        CreateFontW(
+            -px,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            PCWSTR(face.as_ptr()),
+        )
+    };
+    ICON_FONTS.with(|fonts| fonts.borrow_mut().push((px, font)));
+    font
+}
+
+fn draw_fluent_header_button(
+    hdc: HDC,
+    rect: &RECT,
+    glyph: HeaderGlyph,
+    bg_color: COLORREF,
+    glyph_color: COLORREF,
+    pressed: bool,
+    hovered: bool,
+    style: FluentButton,
+) {
+    use windows::Win32::Graphics::Gdi::{GetStockObject, RoundRect, NULL_PEN};
+    let fill = if pressed {
+        style.pressed
+    } else if hovered {
+        style.hover
+    } else {
+        bg_color
+    };
+    unsafe {
+        if fill != bg_color {
+            let brush = CreateSolidBrush(fill);
+            let old_brush = SelectObject(hdc, brush);
+            let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
+            // A null pen leaves the right and bottom edge unpainted; +1 covers it.
+            let _ = RoundRect(
+                hdc,
+                rect.left,
+                rect.top,
+                rect.right + 1,
+                rect.bottom + 1,
+                style.radius * 2,
+                style.radius * 2,
+            );
+            SelectObject(hdc, old_pen);
+            SelectObject(hdc, old_brush);
+            DeleteObject(brush);
+        }
+
+        let code = match glyph {
+            HeaderGlyph::Prev => super::super::win11::GLYPH_CHEVRON_LEFT,
+            HeaderGlyph::Next => super::super::win11::GLYPH_CHEVRON_RIGHT,
+            HeaderGlyph::Close => super::super::win11::GLYPH_CLOSE,
+        };
+        let size = (rect.right - rect.left).min(rect.bottom - rect.top);
+        // WinUI puts a 16px glyph in a 32px button; chevrons look heavy at
+        // half, so they sit a step smaller, as in the system flyouts.
+        let px = ((size as f32) * 0.4).round().max(8.0) as i32;
+        // Pressed content dims to secondary, WinUI's pressed foreground.
+        let color = if pressed {
+            lerp_color(glyph_color, bg_color, 0.3)
+        } else {
+            glyph_color
+        };
+        draw_icon_glyph(
+            hdc,
+            code,
+            px,
+            (rect.left + rect.right) / 2,
+            (rect.top + rect.bottom) / 2,
+            color,
+        );
+    }
+}
+
+/// Draws one system icon font glyph centred on a point.
+///
+/// Font glyphs are the one shape GDI anti-aliases, which is why Fluent marks
+/// that would be jagged as GDI geometry (chevrons, the close cross, pips) are
+/// drawn this way.
+pub(super) fn draw_icon_glyph(
+    hdc: HDC,
+    code: u16,
+    px: i32,
+    center_x: i32,
+    center_y: i32,
+    color: COLORREF,
+) {
+    unsafe {
+        let old_font = SelectObject(hdc, icon_font(px));
+        SetTextColor(hdc, color);
+        let text = [code];
+        let mut extent = windows::Win32::Foundation::SIZE::default();
+        let _ = GetTextExtentPoint32W(hdc, &text, &mut extent);
+        let _ = TextOutW(
+            hdc,
+            center_x - extent.cx / 2,
+            center_y - extent.cy / 2,
+            &text,
+        );
+        SelectObject(hdc, old_font);
+    }
+}
+
 pub(super) fn draw_header_button(
     hdc: HDC,
     rect: &RECT,
@@ -639,7 +781,21 @@ pub(super) fn draw_header_button(
     pressed: bool,
     hovered: bool,
     edge: ChromeEdge,
+    fluent: Option<FluentButton>,
 ) {
+    if let Some(style) = fluent {
+        draw_fluent_header_button(
+            hdc,
+            rect,
+            glyph,
+            bg_color,
+            glyph_color,
+            pressed,
+            hovered,
+            style,
+        );
+        return;
+    }
     let mut button_rect = *rect;
     let bg = if pressed && edge.style.press_shifts_fill() {
         pressed_fill(bg_color)

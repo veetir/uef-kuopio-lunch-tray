@@ -4,7 +4,7 @@ use crate::format::normalize_text;
 use crate::log::log_line;
 use crate::model::TodayMenu;
 use crate::restaurant::{
-    available_restaurants, effective_fetch_language, provider_key, restaurant_for_code, Provider,
+    effective_fetch_language, provider_key, restaurant_for_code, Provider,
     Restaurant,
 };
 use crate::settings::Settings;
@@ -109,10 +109,7 @@ pub struct FetchOutput {
 
 /// Fetches today's menu for the currently selected restaurant.
 pub fn fetch_today(settings: &Settings, context: &FetchContext) -> FetchOutput {
-    let restaurant = restaurant_for_code(
-        &settings.restaurant_code,
-        settings.enable_antell_restaurants,
-    );
+    let restaurant = restaurant_for_code(&settings.restaurant_code);
     let fetch_language = effective_fetch_language(restaurant, &settings.language);
     let result = fetch_lunch_api(settings, restaurant, context);
 
@@ -165,6 +162,25 @@ pub fn fetch_daily_snapshot(
         results.len(),
     ));
     Ok(results)
+}
+
+/// Fetches the restaurant catalogue and installs it. Returns whether it
+/// differs from the one in use.
+pub fn fetch_catalog() -> anyhow::Result<bool> {
+    let response = lunch_api_client()?
+        .get(format!("{}/restaurants", LUNCH_API_BASE_URL))
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()?;
+    let status = response.status();
+    let body = response.text()?;
+    anyhow::ensure!(
+        status.is_success(),
+        "Lunch API returned HTTP {}",
+        status.as_u16()
+    );
+    let changed = crate::restaurant::install_catalog(&body);
+    log_line(&format!("catalog result changed={}", changed));
+    Ok(changed)
 }
 
 /// Parses a previously cached lunch API response.
@@ -544,7 +560,7 @@ fn parse_lunch_api_snapshot_payload(
         "Lunch API snapshot date mismatch"
     );
 
-    let restaurants = available_restaurants(true);
+    let restaurants = crate::restaurant::catalog();
     let mut seen = HashSet::new();
     let mut results = Vec::with_capacity(restaurants.len());
     for menu in payload.menus {
@@ -853,7 +869,7 @@ mod tests {
 
     #[test]
     fn parses_normalized_api_fixture_with_prices_recipes_and_unpriced_items() {
-        let restaurant = restaurant_for_code("tietoteknia", true);
+        let restaurant = restaurant_for_code("tietoteknia");
         let raw = include_str!("../../../api/test/fixtures/contract-menu.json");
         let result = parse_lunch_api_payload(raw, restaurant, "fi").expect("valid fixture");
         assert!(result.ok);
@@ -879,7 +895,7 @@ mod tests {
 
     #[test]
     fn preserves_api_stale_marker() {
-        let restaurant = restaurant_for_code("tietoteknia", true);
+        let restaurant = restaurant_for_code("tietoteknia");
         let mut payload: serde_json::Value = serde_json::from_str(include_str!(
             "../../../api/test/fixtures/contract-menu.json"
         ))
@@ -893,7 +909,7 @@ mod tests {
 
     #[test]
     fn falls_back_to_local_restaurant_url_when_api_url_is_missing() {
-        let restaurant = restaurant_for_code("tietoteknia", true);
+        let restaurant = restaurant_for_code("tietoteknia");
         let mut payload: serde_json::Value = serde_json::from_str(include_str!(
             "../../../api/test/fixtures/contract-menu.json"
         ))
@@ -911,7 +927,7 @@ mod tests {
 
     #[test]
     fn treats_future_service_status_as_unknown() {
-        let restaurant = restaurant_for_code("tietoteknia", true);
+        let restaurant = restaurant_for_code("tietoteknia");
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../../../api/test/fixtures/contract-menu.json"
         ))
@@ -984,7 +1000,7 @@ mod tests {
 
     #[test]
     fn rejects_mismatched_restaurant_payload() {
-        let restaurant = restaurant_for_code("snellmania", true);
+        let restaurant = restaurant_for_code("snellmania");
         let raw = include_str!("../../../api/test/fixtures/contract-menu.json");
         assert!(parse_lunch_api_payload(raw, restaurant, "fi").is_err());
     }
@@ -995,7 +1011,7 @@ mod tests {
             "../../../api/test/fixtures/contract-menu.json"
         ))
         .expect("menu fixture");
-        let menus: Vec<serde_json::Value> = available_restaurants(true)
+        let menus: Vec<serde_json::Value> = crate::restaurant::catalog()
             .into_iter()
             .map(|restaurant| {
                 let mut menu = fixture.clone();
