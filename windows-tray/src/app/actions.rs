@@ -128,13 +128,6 @@ impl App {
         let _ = save_settings(&state.settings);
     }
 
-    /// Updates the configured automatic refresh interval in minutes.
-    pub fn set_refresh_minutes(&self, minutes: u32) {
-        let mut state = self.state.lock().unwrap();
-        state.settings.refresh_minutes = minutes;
-        let _ = save_settings(&state.settings);
-    }
-
     /// Moves the restaurant selection backward or forward in the enabled list.
     pub fn cycle_restaurant(&self, direction: i32) {
         let mut state = self.state.lock().unwrap();
@@ -213,11 +206,6 @@ impl App {
         self.open_target(url);
     }
 
-    /// Returns the configured automatic refresh interval in minutes.
-    pub fn refresh_minutes(&self) -> u32 {
-        let state = self.state.lock().unwrap();
-        state.settings.refresh_minutes
-    }
     /// Changes the active popup theme.
     pub fn set_theme(&self, theme: &str) {
         let mut state = self.state.lock().unwrap();

@@ -27,11 +27,16 @@ irm https://raw.githubusercontent.com/veetir/uef-kuopio-lunch-tray/master/instal
 
 - Navigate restaurants with mouse wheel, header buttons, `Left/Right` (`A`/`D`), or number keys
 - Toggle allergens, diet highlights, and price groups
-- Themes: dark, light, blue, green, amber, teletext ...
+- Windows 11 look that follows light/dark mode and your accent, or classic themes: dark, light, blue, green, amber, teletext ...
 - Highlight favorite dishes
+- Keeps the menu up to date on its own
 - Run at startup
 
-![LunchTray on Windows](windows-tray/assets/windows.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="windows-tray/assets/windows-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="windows-tray/assets/windows-light.png">
+  <img src="windows-tray/assets/windows-light.png" alt="LunchTray on Windows" width="430">
+</picture>
 
 ## macOS app
 

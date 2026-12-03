@@ -9,7 +9,8 @@ Small system tray app for viewing UEF Kuopio campus lunch menus on Windows.
 - Lets you choose which restaurants are shown, in what order, and switch
   between them
 - Tints favourite dishes and ingredients you want to watch for
-- Supports manual refresh and auto-refresh
+- Keeps the menu up to date on its own: at midnight, after the PC wakes,
+  and hourly in the background; refresh by hand any time
 
 ## Download and start
 

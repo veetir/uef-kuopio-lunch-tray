@@ -99,7 +99,6 @@ fn sample_settings() -> Settings {
     Settings {
         restaurant_code: "tietoteknia".to_string(),
         language: "fi".to_string(),
-        refresh_minutes: 1440,
         show_prices: true,
         show_student_price: true,
         show_staff_price: true,

@@ -111,7 +111,6 @@ impl PriceChoice {
 pub enum PageAction {
     Language(&'static str),
     ToggleStartup,
-    RefreshMinutes(u32),
     RunSetup,
     /// Fluent 2 (true) or the classic look.
     Look(bool),
@@ -1347,33 +1346,6 @@ fn settings_content(c: &mut Ctx, v: &PageView, top: f32) -> f32 {
             },
         );
         let label = c
-            .tr("Refresh automatically", "Päivitä automaattisesti")
-            .to_string();
-        let refresh = [
-            (c.tr("Off", "Ei"), 0),
-            ("1 h", 60),
-            ("4 h", 240),
-            (c.tr("Daily", "Päivittäin"), 1440),
-        ];
-        y = c.row(
-            y,
-            &label,
-            None,
-            true,
-            Control::Segmented(
-                refresh
-                    .iter()
-                    .map(|(l, m)| {
-                        (
-                            l.to_string(),
-                            s.refresh_minutes == *m,
-                            PageAction::RefreshMinutes(*m),
-                        )
-                    })
-                    .collect(),
-            ),
-        );
-        let label = c
             .tr(
                 "Run first-time setup again",
                 "Käy käyttöönotto uudelleen läpi",
@@ -1903,10 +1875,7 @@ fn setup_content(c: &mut Ctx, v: &PageView, top: f32) -> f32 {
             );
             let title = c.tr("Classic", "Klassinen").to_string();
             let cap = c
-                .tr(
-                    "The original retro look",
-                    "Alkuperäinen retroulkoasu",
-                )
+                .tr("The original retro look", "Alkuperäinen retroulkoasu")
                 .to_string();
             y = c.option_card(
                 y,

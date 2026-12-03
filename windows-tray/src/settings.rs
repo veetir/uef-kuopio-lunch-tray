@@ -17,7 +17,6 @@ pub enum LunchItemDisplayMode {
 pub struct Settings {
     pub restaurant_code: String,
     pub language: String,
-    pub refresh_minutes: u32,
     pub show_prices: bool,
     pub show_student_price: bool,
     pub show_staff_price: bool,
@@ -54,7 +53,6 @@ impl Default for Settings {
         Self {
             restaurant_code: "snellmania".to_string(),
             language: "fi".to_string(),
-            refresh_minutes: 1440,
             show_prices: true,
             show_student_price: true,
             show_staff_price: true,
@@ -154,7 +152,6 @@ pub fn save_settings(settings: &Settings) -> anyhow::Result<()> {
 struct RawSettings {
     restaurant_code: Option<String>,
     language: Option<String>,
-    refresh_minutes: Option<u32>,
     show_prices: Option<bool>,
     show_student_price: Option<bool>,
     show_staff_price: Option<bool>,
@@ -216,7 +213,6 @@ fn decode_settings(data: &str) -> anyhow::Result<Settings> {
         )
         .to_string(),
         language: raw.language.unwrap_or(defaults.language),
-        refresh_minutes: raw.refresh_minutes.unwrap_or(defaults.refresh_minutes),
         // Existing installs without this key predate the price-first layout.
         // Keep their old hidden-price behavior; brand-new installs use the
         // current default from Settings::default().

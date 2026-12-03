@@ -68,6 +68,9 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     if let Some(out_dir) = arg_value(&args, "--render-png") {
         ensure_console();
+        if args.iter().any(|a| a == "--stock-accent") {
+            popup::use_stock_accent();
+        }
         return render_png_snapshots(
             std::path::Path::new(&out_dir),
             arg_value(&args, "--themes").as_deref(),
@@ -151,7 +154,7 @@ fn main() -> anyhow::Result<()> {
         let app = &*app_ptr;
         app.set_hwnds(tray_hwnd, popup_hwnd);
         let _ = app.load_cache_for_current();
-        winmsg::schedule_timers(tray_hwnd, app.refresh_minutes());
+        winmsg::schedule_timers(tray_hwnd);
         app.maybe_refresh_on_startup();
 
         if !no_tray {
@@ -286,13 +289,14 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
     args.get(index + 1).cloned()
 }
 
-/// `--render-png <dir> [--themes a,b|all] [--restaurants code,code|all]`
+/// `--render-png <dir> [--themes a,b|all] [--restaurants code,code|all] [--stock-accent]`
 ///
 /// Writes `<theme>__<restaurant>.png` for every combination, rendered exactly as
 /// the popup would paint it at its natural size, from the menus already in the
 /// cache. Nothing is fetched and no settings are saved. `--themes` defaults to
 /// the theme in settings; `all` means every built-in and custom theme.
-/// `--restaurants` defaults to every enabled restaurant.
+/// `--restaurants` defaults to every enabled restaurant. `--stock-accent`
+/// paints the Windows 11 look with the default blue instead of this PC's accent.
 ///
 /// Point `LOCALAPPDATA` at a scratch folder seeded by
 /// `tools/Write-MockLunchCache.ps1` for stable, menu-independent output.

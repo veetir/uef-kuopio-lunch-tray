@@ -3,7 +3,9 @@
 //! This module is the boundary between raw Windows messages and higher-level app,
 //! tray, and popup behavior.
 
-use crate::app::{App, FetchApplyOutcome, FetchMessage, UpdateCheckMessage, UpdateCheckOutcome};
+use crate::app::{
+    App, FetchApplyOutcome, FetchMessage, UpdateCheckMessage, UpdateCheckOutcome, REFRESH_MINUTES,
+};
 use crate::log::log_line;
 use crate::popup;
 use crate::restaurant::available_restaurants;
@@ -22,10 +24,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LoadCursorW, MessageBoxW, PostQuitMessage, RegisterClassExW, SetCursor, SetForegroundWindow,
     SetTimer, SetWindowLongPtrW, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, GWL_STYLE,
     HTCLIENT, IDC_ARROW, IDC_HAND, IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING,
-    MB_YESNO, WM_ACTIVATE, WM_APP, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_NCPAINT, WM_PAINT, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
+    MB_YESNO, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, WM_ACTIVATE, WM_APP, WM_COMMAND,
+    WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
+    WM_NCCREATE, WM_NCHITTEST, WM_NCPAINT, WM_PAINT, WM_POWERBROADCAST, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMECHANGE, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
 };
 
 pub const TRAY_WND_CLASS: &str = "LunchTrayTrayWindow";
@@ -128,6 +131,7 @@ pub unsafe extern "system" fn tray_wndproc(
                             popup::show_popup(popup_hwnd, &state);
                         }
                         let _ = SetForegroundWindow(popup_hwnd);
+                        handle_stale_check(hwnd, app, false);
                     }
                 }
                 WM_RBUTTONUP => {}
@@ -167,8 +171,25 @@ pub unsafe extern "system" fn tray_wndproc(
                     popup::show_popup(popup_hwnd, &state);
                 }
                 let _ = SetForegroundWindow(popup_hwnd);
+                handle_stale_check(hwnd, app, false);
             }
             LRESULT(0)
+        }
+        // Timers stand still while the PC sleeps, so after a night asleep the
+        // midnight rollover has not run and the menu is yesterday's. Waking
+        // or a clock change re-aims midnight and fetches today right away.
+        WM_POWERBROADCAST | WM_TIMECHANGE => {
+            let app = app_from_hwnd(hwnd);
+            let resumed = msg == WM_TIMECHANGE
+                || matches!(
+                    wparam.0 as u32,
+                    PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND
+                );
+            if resumed && !app.is_null() {
+                schedule_midnight_timer(hwnd);
+                handle_stale_check(hwnd, &*app, true);
+            }
+            LRESULT(1)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED => {
             tray::refresh_tray_icon(hwnd);
@@ -202,7 +223,7 @@ pub unsafe extern "system" fn tray_wndproc(
                     schedule_midnight_timer(hwnd);
                 }
                 TIMER_STALE_CHECK => {
-                    handle_stale_check(hwnd, app);
+                    handle_stale_check(hwnd, app, false);
                 }
                 TIMER_RETRY_FETCH => {
                     let _ = KillTimer(hwnd, TIMER_RETRY_FETCH);
@@ -344,9 +365,7 @@ pub unsafe extern "system" fn popup_wndproc(
         // WM_NCACTIVATE, WM_NCPAINT, and uxtheme's undocumented
         // WM_NCUAHDRAWCAPTION (0xAE) and WM_NCUAHDRAWFRAME (0xAF). An lParam
         // of -1 lets WM_NCACTIVATE do its bookkeeping without the repaint.
-        WM_NCACTIVATE if popup_is_frameless(hwnd) => {
-            DefWindowProcW(hwnd, msg, wparam, LPARAM(-1))
-        }
+        WM_NCACTIVATE if popup_is_frameless(hwnd) => DefWindowProcW(hwnd, msg, wparam, LPARAM(-1)),
         WM_NCPAINT if popup_is_frameless(hwnd) => LRESULT(0),
         0x00AE | 0x00AF if popup_is_frameless(hwnd) => LRESULT(0),
         WM_DPICHANGED => {
@@ -909,22 +928,6 @@ fn handle_command(hwnd: HWND, app: &App, cmd: u16) {
         tray::CMD_REFRESH_NOW => {
             app.refresh_current_manually();
         }
-        tray::CMD_REFRESH_OFF => {
-            app.set_refresh_minutes(0);
-            schedule_refresh_timer(hwnd, 0);
-        }
-        tray::CMD_REFRESH_60 => {
-            app.set_refresh_minutes(60);
-            schedule_refresh_timer(hwnd, 60);
-        }
-        tray::CMD_REFRESH_240 => {
-            app.set_refresh_minutes(240);
-            schedule_refresh_timer(hwnd, 240);
-        }
-        tray::CMD_REFRESH_1440 => {
-            app.set_refresh_minutes(1440);
-            schedule_refresh_timer(hwnd, 1440);
-        }
         tray::CMD_SUBMIT_FEEDBACK => {
             app.open_feedback_url();
         }
@@ -1055,19 +1058,11 @@ Do you want to enable logging now?",
     }
 }
 
-fn schedule_refresh_timer(hwnd: HWND, minutes: u32) {
-    unsafe {
-        let _ = KillTimer(hwnd, TIMER_REFRESH);
-        if minutes > 0 {
-            let interval = minutes * 60 * 1000;
-            let _ = SetTimer(hwnd, TIMER_REFRESH, interval, None);
-        }
-    }
-}
-
 /// Schedules the recurring refresh, midnight rollover, and stale-date timers.
-pub fn schedule_timers(hwnd: HWND, minutes: u32) {
-    schedule_refresh_timer(hwnd, minutes);
+pub fn schedule_timers(hwnd: HWND) {
+    unsafe {
+        let _ = SetTimer(hwnd, TIMER_REFRESH, REFRESH_MINUTES * 60 * 1000, None);
+    }
     schedule_midnight_timer(hwnd);
     schedule_stale_timer(hwnd);
 }
@@ -1150,8 +1145,8 @@ fn app_from_hwnd(hwnd: HWND) -> *mut App {
     unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App }
 }
 
-fn handle_stale_check(hwnd: HWND, app: &App) {
-    app.check_stale_date_and_refresh();
+fn handle_stale_check(hwnd: HWND, app: &App, bypass_cooldown: bool) {
+    app.check_stale_date_and_refresh(bypass_cooldown);
     if popup_is_visible(app.hwnd_popup()) {
         let state = app.snapshot();
         popup::resize_popup_keep_position(app.hwnd_popup(), &state);

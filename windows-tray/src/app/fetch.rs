@@ -157,14 +157,15 @@ impl App {
         );
     }
 
-    /// Triggers the daily midnight refresh path.
+    /// Triggers the daily midnight refresh path. A cooldown left by
+    /// yesterday's menu says nothing about today's, so it is ignored.
     pub fn refresh_current_at_midnight(&self) {
         self.start_refresh_for_code(
             &self.current_code(),
             FetchContext::new(FetchMode::Current, FetchReason::MidnightRollover),
             StartOptions {
                 mark_loading_when_empty: true,
-                bypass_cooldown: false,
+                bypass_cooldown: true,
             },
         );
     }
@@ -184,10 +185,9 @@ impl App {
     /// Starts a retry fetch after a previous refresh failure.
     pub fn start_refresh_retry(&self) {
         let target = self.current_target();
-        let (refresh_minutes, payload_date, has_payload, api_stale) = {
+        let (payload_date, has_payload, api_stale) = {
             let state = self.state.lock().unwrap();
             (
-                state.settings.refresh_minutes,
                 state.payload_date.clone(),
                 !state.raw_payload.is_empty(),
                 state.api_stale,
@@ -196,7 +196,7 @@ impl App {
 
         let Some(_) = refresh_need_for_target(
             &target,
-            refresh_minutes,
+            REFRESH_MINUTES,
             &payload_date,
             has_payload,
             api_stale,
@@ -238,8 +238,7 @@ impl App {
             let mut state = self.state.lock().unwrap();
             let mut settings = state.settings.clone();
             settings.restaurant_code = code.to_string();
-            let target =
-                fetch_target_for_code(&settings, code);
+            let target = fetch_target_for_code(&settings, code);
             let is_current = state.settings.restaurant_code == code;
             if is_current && options.mark_loading_when_empty && state.raw_payload.is_empty() {
                 state.status = FetchStatus::Loading;
@@ -391,7 +390,9 @@ impl App {
                     let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                         hwnd,
                         windows::Win32::UI::WindowsAndMessaging::WM_COMMAND,
-                        windows::Win32::Foundation::WPARAM(crate::tray::CMD_SETTINGS_CHANGED as usize),
+                        windows::Win32::Foundation::WPARAM(
+                            crate::tray::CMD_SETTINGS_CHANGED as usize,
+                        ),
                         windows::Win32::Foundation::LPARAM(0),
                     );
                 },
@@ -505,8 +506,7 @@ impl App {
                 state.settings.language.clone(),
             )
         };
-        let current_target =
-            fetch_target_for_values(&current_code, &current_language);
+        let current_target = fetch_target_for_values(&current_code, &current_language);
         let is_current_request = requested_code == current_code
             && requested_effective_language == current_target.effective_language;
         let alias_language = if is_current_request && current_language != requested_language {
@@ -733,7 +733,7 @@ impl App {
         );
     }
     /// Refreshes if the cached payload date no longer matches the local day.
-    pub fn check_stale_date_and_refresh(&self) {
+    pub fn check_stale_date_and_refresh(&self, bypass_cooldown: bool) {
         let target = self.current_target();
         let should_refresh = {
             let mut state = self.state.lock().unwrap();
@@ -753,7 +753,7 @@ impl App {
                 FetchContext::new(FetchMode::Current, FetchReason::StaleDateCheck),
                 StartOptions {
                     mark_loading_when_empty: false,
-                    bypass_cooldown: false,
+                    bypass_cooldown,
                 },
             );
         } else {
@@ -818,10 +818,9 @@ impl App {
         options: StartOptions,
     ) -> bool {
         let target = self.current_target();
-        let (refresh_minutes, payload_date, has_payload, api_stale) = {
+        let (payload_date, has_payload, api_stale) = {
             let state = self.state.lock().unwrap();
             (
-                state.settings.refresh_minutes,
                 state.payload_date.clone(),
                 !state.raw_payload.is_empty(),
                 state.api_stale,
@@ -830,7 +829,7 @@ impl App {
 
         let need = refresh_need_for_target(
             &target,
-            refresh_minutes,
+            REFRESH_MINUTES,
             &payload_date,
             has_payload,
             api_stale,
@@ -841,11 +840,6 @@ impl App {
             log_probe_skip(trigger, &target, "cache_fresh");
             return false;
         };
-
-        if need == RefreshNeed::RefreshIntervalElapsed && refresh_minutes == 0 {
-            log_probe_skip(trigger, &target, "refresh_interval_disabled");
-            return false;
-        }
 
         let reason = match need {
             RefreshNeed::MissingCache => reasons.missing,

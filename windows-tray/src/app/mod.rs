@@ -86,6 +86,9 @@ struct StartOptions {
 }
 
 const STALE_NO_MENU_COOLDOWN_MS: u32 = 10 * 60_000;
+/// Background check on top of midnight, wake and the stale-date checks, so a
+/// menu corrected during the day turns up without anyone asking for it.
+pub const REFRESH_MINUTES: u32 = 60;
 
 /// Top-level application object shared by the tray and popup windows.
 pub struct App {
@@ -154,8 +157,7 @@ impl App {
             let _ = save_settings(&settings);
         }
         let state = AppState {
-            provider: restaurant_for_code(&settings.restaurant_code)
-            .provider,
+            provider: restaurant_for_code(&settings.restaurant_code).provider,
             settings,
             status: FetchStatus::Idle,
             loading_started_epoch_ms: 0,

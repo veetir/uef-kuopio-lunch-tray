@@ -436,15 +436,6 @@ fn apply(hwnd: HWND, app: &App, action: PageAction) {
             },
         ),
         PageAction::ToggleStartup => command(app, tray::CMD_TOGGLE_STARTUP),
-        PageAction::RefreshMinutes(minutes) => command(
-            app,
-            match minutes {
-                0 => tray::CMD_REFRESH_OFF,
-                60 => tray::CMD_REFRESH_60,
-                240 => tray::CMD_REFRESH_240,
-                _ => tray::CMD_REFRESH_1440,
-            },
-        ),
         PageAction::RunSetup => {
             PAGE.with(|p| {
                 if let Some(s) = p.borrow_mut().as_mut() {

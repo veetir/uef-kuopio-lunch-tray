@@ -87,6 +87,18 @@ fn system_state() -> SystemState {
     })
 }
 
+/// Swaps this PC's accent for the Windows default, for `--render-png` shots
+/// that should not carry anyone's personal colour.
+pub fn use_stock_accent() {
+    let dark = system_state().dark;
+    SYSTEM_STATE.with(|slot| {
+        slot.set(Some(SystemState {
+            dark,
+            accent: DEFAULT_ACCENT,
+        }))
+    });
+}
+
 /// Forgets the cached app mode and accent so the next paint re-reads them.
 pub(super) fn invalidate_system_state() {
     SYSTEM_STATE.with(|slot| slot.set(None));

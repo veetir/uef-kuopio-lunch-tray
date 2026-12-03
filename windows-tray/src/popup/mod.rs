@@ -548,6 +548,7 @@ use gdi::*;
 use windows::Win32::Graphics::Gdi::{HBITMAP, HGDIOBJ};
 
 pub use snapshot::render_page_png;
+pub use win11::use_stock_accent;
 
 /// Shows the popup near the current cursor location.
 pub fn show_popup(hwnd: HWND, state: &AppState) {
