@@ -1,7 +1,7 @@
 {
-  "revision": "2026-10-12",
-  "cacheRevision": "2026-11-20.1",
-  "cacheFallbackRevisions": ["2026-10-16.1", "2026-10-12.1", "2026-10-07.1", "2026-08-03.1", "2026-07-29.1", "2026-07-28.1", "2026-07-27"],
+  "revision": "2026-12-03",
+  "cacheRevision": "2026-12-09.1",
+  "cacheFallbackRevisions": ["2026-12-03.1", "2026-12-02.1", "2026-11-20.1", "2026-10-16.1", "2026-10-12.1", "2026-10-07.1", "2026-08-03.1", "2026-07-29.1", "2026-07-28.1", "2026-07-27"],
   "restaurants": [
     {
       "id": "snellmania",
@@ -68,6 +68,15 @@
           "kind": "seasonal",
           "startsOn": "2026-06-18",
           "endsOn": "2026-08-09"
+        },
+        {
+          "kind": "seasonal",
+          "startsOn": "2026-12-18",
+          "endsOn": "2027-01-10",
+          "reason": {
+            "fi": "Joulutauko",
+            "en": "Christmas break"
+          }
         }
       ],
       "source": {
@@ -104,6 +113,15 @@
           "kind": "seasonal",
           "startsOn": "2026-07-06",
           "endsOn": "2026-08-02"
+        },
+        {
+          "kind": "exceptional",
+          "startsOn": "2026-12-01",
+          "endsOn": "2026-12-31",
+          "reason": {
+            "fi": "Yrittäjä vaihtuu",
+            "en": "Changing operators"
+          }
         }
       ],
       "source": {
@@ -175,6 +193,15 @@
           "reason": {
             "fi": "Syysloma",
             "en": "Autumn break"
+          }
+        },
+        {
+          "kind": "seasonal",
+          "startsOn": "2026-12-04",
+          "endsOn": "2027-01-10",
+          "reason": {
+            "fi": "Joulutauko",
+            "en": "Christmas break"
           }
         }
       ],

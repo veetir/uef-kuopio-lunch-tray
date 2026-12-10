@@ -305,15 +305,12 @@ describe("provider normalization", () => {
       id: "salad-lunch",
       description: "Salaatti, kahvi"
     });
+    const dishes = parsed.groups.map(group => group.items[0]);
     expect(
-      parsed.groups[0]?.items.find(item =>
-        item.name.startsWith("Spezzatino Di Manzo")
-      )?.tags
+      dishes.find(item => item?.name.startsWith("Spezzatino Di Manzo"))?.tags
     ).toEqual(["G", "L"]);
     expect(
-      parsed.groups[0]?.items.find(item =>
-        item.name.startsWith("Gnocchi Burro")
-      )?.tags
+      dishes.find(item => item?.name.startsWith("Gnocchi Burro"))?.tags
     ).toEqual(["V", "G"]);
   });
 
@@ -321,12 +318,14 @@ describe("provider normalization", () => {
     const parsed = parseSorrento(pranzeriaWeek42, "fi", "2026-10-16");
     expect(parsed.status).toBe("serving");
     expect(parsed.hours).toBe("10:30–14:00");
-    expect(parsed.groups[0]?.items.map(item => item.name)).toEqual([
-      "Salaatti & AntipastoBuffet",
-      "Manzo Stir Fry (Naudan Paistia Stir Fry*perinteinen kiinalainen paistotekniikka)",
-      "Pasta Alla Calabrese (Pastaa Tomaatti-Ndujakastikkeessa)",
-      "Roomalainen FocacciaPizzaBuffet",
-      "RosmariiniPerunoita"
+    expect(
+      parsed.groups.map(group => group.items.map(item => item.name))
+    ).toEqual([
+      ["Salaatti & AntipastoBuffet"],
+      ["Manzo Stir Fry", "Naudan Paistia Stir Fry*perinteinen kiinalainen paistotekniikka"],
+      ["Pasta Alla Calabrese", "Pastaa Tomaatti-Ndujakastikkeessa"],
+      ["Roomalainen FocacciaPizzaBuffet"],
+      ["RosmariiniPerunoita"]
     ]);
   });
 
@@ -360,30 +359,47 @@ describe("provider normalization", () => {
       `<p>Torstai 26.11.2026</p>` +
       `<p>Pollo al curry (Paistettua kananleikettä currykastikkeella G, L</p>`;
 
-    expect(parseSorrento(html, "fi", "2026-11-23").groups[0]?.items).toEqual([
-      { id: "item-1", name: "Salaatti & antipastobuffet" },
-      {
-        id: "item-2",
-        name: "Ravioli al gorgonzola (Tuoretta raviolipastaa gorgonzolakastikkeella)",
-        tags: ["V", "G"]
-      },
-      { id: "item-3", name: "Roomalainen pinsabuffet" }
+    expect(
+      parseSorrento(html, "fi", "2026-11-23").groups.map(group => group.items)
+    ).toEqual([
+      [{ id: "item-1", name: "Salaatti & antipastobuffet" }],
+      [
+        { id: "item-2", name: "Ravioli al gorgonzola", tags: ["V", "G"] },
+        { id: "item-2-fi", name: "Tuoretta raviolipastaa gorgonzolakastikkeella" }
+      ],
+      [{ id: "item-3", name: "Roomalainen pinsabuffet" }]
     ]);
     expect(
-      parseSorrento(html, "fi", "2026-11-27").groups[0]?.items.map(item => item.name)
+      parseSorrento(html, "fi", "2026-11-27").groups.map(group => group.items.map(item => item.name))
     ).toEqual([
-      "Pasta alla crema di salmone (Pastaa savulohicremella)",
-      "Roomalainen pinsabuffet"
+      ["Pasta alla crema di salmone", "Pastaa savulohicremella"],
+      ["Roomalainen pinsabuffet"]
     ]);
-    expect(parseSorrento(html, "fi", "2026-11-26").groups[0]?.items[0]).toMatchObject({
-      name: "Pollo al curry (Paistettua kananleikettä currykastikkeella)",
-      tags: ["G", "L"]
-    });
+    expect(parseSorrento(html, "fi", "2026-11-26").groups[0]?.items).toEqual([
+      { id: "item-1", name: "Pollo al curry", tags: ["G", "L"] },
+      { id: "item-1-fi", name: "Paistettua kananleikettä currykastikkeella" }
+    ]);
   });
 
   it.each([12, 13, 14, 15, 16])("preserves all five dishes for October %s", day => {
     const parsed = parseSorrento(pranzeriaWeek42, "fi", `2026-10-${day}`);
-    expect(parsed.groups[0]?.items).toHaveLength(5);
+    expect(parsed.groups).toHaveLength(5);
+    expect(parsed.groups.map(group => group.sortOrder)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it("keeps a Sorrento dish whole when its brackets only hold diet codes", () => {
+    const parsed = parseSorrento(
+      `<p>Keskiviikko 9.12.2026</p><p>Risotto alla Milanese (G, L)</p>` +
+        `<p>Ali di pollo alla Calabra (Kanansiipiä ndujakastikkeella) L</p>`,
+      "fi",
+      "2026-12-09"
+    );
+    expect(parsed.groups.map(group => group.items.map(item => item.name))).toEqual([
+      [parsed.groups[0]?.items[0]?.name],
+      ["Ali di pollo alla Calabra", "Kanansiipiä ndujakastikkeella"]
+    ]);
+    expect(parsed.groups[0]?.items[0]?.name).toMatch(/^Risotto alla Milanese/);
+    expect(parsed.groups[1]?.items[0]?.tags).toEqual(["L"]);
   });
 
   it("stops at unrelated headings even inside the same section", () => {

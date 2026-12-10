@@ -128,17 +128,33 @@ export function parseSorrento(
       : "noMenu",
     ...(hours ? { hours } : {}),
     offers,
-    groups: items.length
-      ? [
-          {
-            id: "group-1",
-            prices: [],
-            items,
-            sortOrder: 0
-          }
-        ]
-      : []
+    groups: items.map((item, index) => ({
+      id: stableResponseId("group", index),
+      prices: [],
+      items: splitTranslation(item),
+      sortOrder: index
+    }))
   };
+}
+
+const dietToken = String.raw`(?:[A-ZÅÄÖ]{1,4}|Veg|VS|ILM)`;
+const dietsOnly = new RegExp(`^${dietToken}(?:\s*,\s*${dietToken})*$`);
+
+/**
+ * Sorrento writes most dishes as "Salmone alla Mediterranea (Uunilohta
+ * Välimeren tapaan)". The Finnish explanation becomes the group's second
+ * item, which every client already draws as a grey side line under the dish,
+ * as with Snellmania's sides. Diet tags stay on the dish.
+ */
+function splitTranslation(item: LunchItem): LunchItem[] {
+  const match = item.name.match(/^(.*\S)\s*\(([^()]+)\)$/);
+  const dish = match?.[1]?.trim();
+  const explanation = match?.[2]?.trim();
+  if (!dish || !explanation || dietsOnly.test(explanation)) return [item];
+  return [
+    { ...item, name: dish },
+    { id: `${item.id}-fi`, name: explanation }
+  ];
 }
 
 function sentenceCaseAllCaps(value: string, language: Language): string {
