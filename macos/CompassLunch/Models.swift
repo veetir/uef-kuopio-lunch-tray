@@ -206,6 +206,13 @@ struct SeasonalClosure: Hashable, Codable {
     }
 }
 
+/// A restaurant in the user's list, and whether the panel shows it.
+struct RestaurantChoice: Identifiable, Equatable {
+    let restaurant: Restaurant
+    let isShown: Bool
+    var id: String { restaurant.id }
+}
+
 struct Restaurant: Identifiable, Hashable, Codable {
     let id: String
     let name: String

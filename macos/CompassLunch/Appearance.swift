@@ -250,3 +250,41 @@ extension View {
         }
     }
 }
+
+/// Page dots as on Apple platforms: all the same size, the current one
+/// darker. Only the shade changes, so moving between pages is a quiet
+/// cross-fade rather than a sliding pill. Used by first-time setup and the panel
+/// header.
+struct PageDots: View {
+    let count: Int
+    let index: Int
+    /// When given, each dot is a button that jumps to its page.
+    var select: ((Int) -> Void)?
+
+    var body: some View {
+        // Clickable dots get a 12 × 14 pt target each; the dots themselves
+        // stay 6 pt with 6 pt gaps, so both versions look the same.
+        HStack(spacing: select == nil ? 6 : 0) {
+            ForEach(0..<count, id: \.self) { page in
+                if let select {
+                    Button { select(page) } label: {
+                        dot(page)
+                            .frame(width: 12, height: 14)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(page + 1)")
+                    .accessibilityAddTraits(page == index ? .isSelected : [])
+                } else {
+                    dot(page)
+                }
+            }
+        }
+    }
+
+    private func dot(_ page: Int) -> some View {
+        Circle()
+            .fill(page == index ? Color.primary.opacity(0.85) : Color.primary.opacity(0.22))
+            .frame(width: 6, height: 6)
+    }
+}

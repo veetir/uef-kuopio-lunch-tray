@@ -21,6 +21,17 @@ final class SettingsState: ObservableObject {
     var showPrices: Bool { appModel.showPrices }
     var highlightedMeals: [String] { appModel.highlightedMeals }
     var highlightedIngredients: [String] { appModel.highlightedIngredients }
+    var restaurantChoices: [RestaurantChoice] { appModel.restaurantChoices }
+
+    func setRestaurant(_ id: String, shown: Bool) {
+        objectWillChange.send()
+        appModel.setRestaurant(id, shown: shown)
+    }
+
+    func moveRestaurant(_ id: String, by delta: Int) {
+        objectWillChange.send()
+        appModel.moveRestaurant(id, by: delta)
+    }
 
     func binding<Value>(
         _ keyPath: ReferenceWritableKeyPath<AppModel, Value>
@@ -76,16 +87,61 @@ final class SettingsState: ObservableObject {
 }
 
 struct EmbeddedSettingsView: View {
+    @State private var isShowingRestaurants = false
+
     var body: some View {
-        SettingsForm()
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ZStack {
+            if isShowingRestaurants {
+                RestaurantSettingsPage { isShowingRestaurants = false }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                SettingsForm { isShowingRestaurants = true }
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: isShowingRestaurants)
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The restaurant list, opened from the Restaurants row under Display.
+private struct RestaurantSettingsPage: View {
+    @EnvironmentObject private var settings: SettingsState
+    let back: () -> Void
+
+    var body: some View {
+        Form {
+            Section {
+                RestaurantListEditor(
+                    choices: settings.restaurantChoices,
+                    language: .en,
+                    setShown: settings.setRestaurant,
+                    move: settings.moveRestaurant
+                )
+            } header: {
+                Button(action: back) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Restaurants")
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Back to Settings")
+            } footer: {
+                Text("The arrows and number keys go through the shown restaurants in this order.")
+                    .foregroundStyle(Color.secondaryText)
+            }
+        }
     }
 }
 
 private struct SettingsForm: View {
     @EnvironmentObject private var settings: SettingsState
+    let showRestaurants: () -> Void
 
     var body: some View {
         Form {
@@ -119,6 +175,20 @@ private struct SettingsForm: View {
             }
 
             Section("Display") {
+                Button(action: showRestaurants) {
+                    HStack {
+                        Text("Restaurants")
+                        Spacer()
+                        Text("\(settings.restaurantChoices.filter(\.isShown).count) shown")
+                            .foregroundStyle(Color.secondaryText)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.secondaryText)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
                 Picker(
                     "Lunch item layout",
                     selection: settings.binding(\.lunchLayout)
@@ -266,5 +336,90 @@ private struct HighlightEditor: View {
         guard !value.isEmpty else { return }
         add(value)
         draft = ""
+    }
+}
+
+/// The restaurants in the user's order, each with a checkbox for whether the
+/// panel shows it and arrows to move it, as in the Windows app. Used in
+/// Settings and in the first-time setup.
+struct RestaurantListEditor: View {
+    let choices: [RestaurantChoice]
+    let language: AppLanguage
+    let setShown: (String, Bool) -> Void
+    let move: (String, Int) -> Void
+
+    private var shownCount: Int { choices.filter(\.isShown).count }
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
+                HStack(spacing: 6) {
+                    Toggle(
+                        choice.restaurant.name,
+                        isOn: Binding(
+                            get: { choice.isShown },
+                            set: { setShown(choice.id, $0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    // The last shown restaurant stays shown.
+                    .disabled(choice.isShown && shownCount <= 1)
+
+                    // The number key, for the first ten shown, as in Windows.
+                    Text(numberKey(for: choice) ?? "")
+                        .font(LunchTrayFont.small)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.secondaryText)
+                        .frame(width: 14)
+                        .accessibilityHidden(true)
+
+                    Text(choice.restaurant.name)
+                        .foregroundStyle(choice.isShown ? Color.primary : Color.secondaryText)
+                        .lineLimit(1)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            guard !(choice.isShown && shownCount <= 1) else { return }
+                            setShown(choice.id, !choice.isShown)
+                        }
+
+                    Spacer(minLength: 8)
+
+                    moveButton("chevron.up", choice: choice, delta: -1)
+                        .disabled(index == 0)
+                    moveButton("chevron.down", choice: choice, delta: 1)
+                        .disabled(index == choices.count - 1)
+                }
+                .frame(minHeight: 24)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: choices)
+    }
+
+    /// "1"–"9" and "0" for the first ten shown restaurants.
+    private func numberKey(for choice: RestaurantChoice) -> String? {
+        guard choice.isShown else { return nil }
+        let shown = choices.filter(\.isShown)
+        guard let index = shown.firstIndex(where: { $0.id == choice.id }), index < 10
+        else { return nil }
+        return String((index + 1) % 10)
+    }
+
+    private func moveButton(_ symbol: String, choice: RestaurantChoice, delta: Int) -> some View {
+        Button {
+            move(choice.id, delta)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.secondaryText)
+        .accessibilityLabel(
+            delta < 0
+                ? (language == .fi ? "Siirrä ylös: \(choice.restaurant.name)" : "Move up: \(choice.restaurant.name)")
+                : (language == .fi ? "Siirrä alas: \(choice.restaurant.name)" : "Move down: \(choice.restaurant.name)")
+        )
     }
 }

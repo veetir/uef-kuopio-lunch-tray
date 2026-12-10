@@ -1,7 +1,7 @@
 import SwiftUI
 
 // First-launch setup, shown in the menu bar panel (which opens by itself on
-// the first launch): which prices to show, whether to show diet labels, how
+// the first launch): which restaurants to show and in what order, which prices to show, whether to show diet labels, how
 // the menu looks, and which ingredients to highlight, the same steps as the
 // iOS app's setup, then the keys for getting around the panel. Every step starts on the app's default, marked as such,
 // so Continue always works, and everything can be changed later in Settings.
@@ -11,7 +11,7 @@ struct SetupView: View {
     @State private var step = 0
     @State private var newIngredient = ""
 
-    private let stepCount = 5
+    private let stepCount = 6
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,10 +22,11 @@ struct SetupView: View {
             ScrollView {
                 Group {
                     switch step {
-                    case 0: pricesStep
-                    case 1: dietLabelsStep
-                    case 2: layoutStep
-                    case 3: ingredientsStep
+                    case 0: restaurantsStep
+                    case 1: pricesStep
+                    case 2: dietLabelsStep
+                    case 3: layoutStep
+                    case 4: ingredientsStep
                     default: shortcutsStep
                     }
                 }
@@ -39,7 +40,7 @@ struct SetupView: View {
             HStack {
                 Spacer()
                 Button {
-                    if step == 3 { addTypedIngredient() }
+                    if step == 4 { addTypedIngredient() }
                     if step == stepCount - 1 {
                         // Run again from Settings: land on the menu, not back in Settings.
                         panelState.isShowingSettings = false
@@ -93,13 +94,7 @@ struct SetupView: View {
             .frame(width: 84)
         }
         .overlay {
-            HStack(spacing: 5) {
-                ForEach(0..<stepCount, id: \.self) { index in
-                    Capsule()
-                        .fill(index == step ? Color.primary : Color.primary.opacity(0.2))
-                        .frame(width: index == step ? 16 : 5, height: 5)
-                }
-            }
+            PageDots(count: stepCount, index: step)
             .animation(.easeOut(duration: 0.15), value: step)
         }
     }
@@ -118,7 +113,27 @@ struct SetupView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Step 1: prices
+    // MARK: - Step 1: restaurants
+
+    private var restaurantsStep: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            heading(
+                localized("Restaurants", "Ravintolat"),
+                localized(
+                    "Choose the restaurants to show and their order.",
+                    "Valitse näytettävät ravintolat ja niiden järjestys."
+                )
+            )
+            RestaurantListEditor(
+                choices: appModel.restaurantChoices,
+                language: appModel.language,
+                setShown: { appModel.setRestaurant($0, shown: $1) },
+                move: { appModel.moveRestaurant($0, by: $1) }
+            )
+        }
+    }
+
+    // MARK: - Step 2: prices
 
     private var pricesStep: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -171,7 +186,7 @@ struct SetupView: View {
         }
     }
 
-    // MARK: - Step 2: diet labels
+    // MARK: - Step 3: diet labels
 
     private var dietLabelsStep: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -210,7 +225,7 @@ struct SetupView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Step 3: menu layout
+    // MARK: - Step 4: menu layout
 
     private var layoutStep: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -299,7 +314,7 @@ struct SetupView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Step 4: ingredients
+    // MARK: - Step 5: ingredients
 
     private var ingredientsStep: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -400,7 +415,7 @@ struct SetupView: View {
         .padding(.top, 4)
     }
 
-    // MARK: - Step 5: keyboard shortcuts
+    // MARK: - Step 6: keyboard shortcuts
 
     private var shortcutsStep: some View {
         VStack(alignment: .leading, spacing: 16) {

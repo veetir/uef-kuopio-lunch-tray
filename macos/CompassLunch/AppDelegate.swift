@@ -84,6 +84,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         configurePanel()
         installEventMonitors()
         installWorkspaceObservers()
+        #if DEBUG
+        // README screenshots: `--appearance light|dark` and `--open-panel`.
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "--appearance"),
+           arguments.indices.contains(index + 1) {
+            NSApp.appearance = NSAppearance(
+                named: arguments[index + 1] == "dark" ? .darkAqua : .aqua
+            )
+        }
+        if arguments.contains("--open-panel") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, let button = self.statusItem?.button else { return }
+                self.showPanel(below: button)
+                // For `screencapture -l`.
+                try? String(self.panel.windowNumber).write(
+                    toFile: NSTemporaryDirectory() + "lunchtray-panel-window",
+                    atomically: true,
+                    encoding: .utf8
+                )
+            }
+        }
+        #endif
         if !appModel.hasCompletedSetup {
             // First launch: open the panel so the setup is seen right away.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in

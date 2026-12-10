@@ -40,6 +40,16 @@ irm https://raw.githubusercontent.com/veetir/uef-kuopio-lunch-tray/master/instal
 
 ## macOS app
 
+### Features
+
+- Menu bar panel with today's menu, opening hours and a first-time setup
+- Navigate restaurants with the arrows, `Left/Right`, number keys or by scrolling on the menu bar icon
+- Choose which restaurants are shown and in what order
+- Toggle prices, diet labels and CO₂ emissions; nutrition and ingredients behind ⓘ
+- Highlight favourite dishes and ingredients to watch for
+- Keeps the menu up to date on its own
+- Launch at login
+
 Manual download: [GitHub Releases](https://github.com/veetir/uef-kuopio-lunch-tray/releases).
 
 <picture>

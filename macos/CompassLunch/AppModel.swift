@@ -217,7 +217,49 @@ final class AppModel: ObservableObject {
         }
     }
 
-    @Published private(set) var restaurants: [Restaurant]
+    /// Every restaurant the API offers, in the API's order.
+    @Published private(set) var catalog: [Restaurant]
+
+    /// Every restaurant the user has seen, in their order. Restaurants the API
+    /// drops stay listed, so one that returns keeps its place and visibility.
+    @Published private(set) var restaurantOrder: [String] {
+        didSet { defaults.set(restaurantOrder, forKey: Keys.restaurantOrder) }
+    }
+
+    /// Restaurants left out of the panel, by id.
+    @Published private(set) var hiddenRestaurants: [String] {
+        didSet { defaults.set(hiddenRestaurants, forKey: Keys.hiddenRestaurants) }
+    }
+
+    /// Every restaurant in the catalog in the user's order, with whether it
+    /// is shown: the list in Settings and setup.
+    var restaurantChoices: [RestaurantChoice] {
+        var choices: [RestaurantChoice] = []
+        for id in restaurantOrder {
+            guard let restaurant = catalog.first(where: { $0.id == id }),
+                  !choices.contains(where: { $0.id == id })
+            else { continue }
+            choices.append(RestaurantChoice(
+                restaurant: restaurant,
+                isShown: !hiddenRestaurants.contains(id)
+            ))
+        }
+        // Not reconciled yet: the rest in the catalog's order.
+        for restaurant in catalog where !choices.contains(where: { $0.id == restaurant.id }) {
+            choices.append(RestaurantChoice(
+                restaurant: restaurant,
+                isShown: !hiddenRestaurants.contains(restaurant.id)
+            ))
+        }
+        return choices
+    }
+
+    /// The shown restaurants in the user's order: the panel's pages, dots and
+    /// number keys.
+    var restaurants: [Restaurant] {
+        let shown = restaurantChoices.filter(\.isShown).map(\.restaurant)
+        return shown.isEmpty ? catalog : shown
+    }
 
     private let defaults: UserDefaults
     private let cache: CacheStore
@@ -265,7 +307,9 @@ final class AppModel: ObservableObject {
         self.service = service
         self.loginItemService = loginItemService
         self.nowProvider = nowProvider
-        restaurants = Restaurant.fallbackRestaurants
+        catalog = Restaurant.fallbackRestaurants
+        restaurantOrder = defaults.stringArray(forKey: Keys.restaurantOrder) ?? []
+        hiddenRestaurants = defaults.stringArray(forKey: Keys.hiddenRestaurants) ?? []
 
         let savedRestaurant = Restaurant.migratedID(
             defaults.string(forKey: Keys.restaurant) ?? "snellmania"
@@ -321,6 +365,7 @@ final class AppModel: ObservableObject {
         }
 
         refreshLaunchAtLoginStatus()
+        reconcileRestaurants()
 
         snapshot = cache.load(
             restaurantCode: selectedRestaurantCode,
@@ -478,7 +523,7 @@ final class AppModel: ObservableObject {
         ), requestedLanguage == language
         else { return }
 
-        restaurants = daily.restaurants
+        updateCatalog(daily.restaurants)
         for menu in daily.menus {
             cache.save(menu)
         }
@@ -559,7 +604,7 @@ final class AppModel: ObservableObject {
             return
         }
 
-        restaurants = daily.restaurants
+        updateCatalog(daily.restaurants)
         for menu in daily.menus {
             cache.save(menu)
         }
@@ -773,6 +818,72 @@ final class AppModel: ObservableObject {
         )
     }
 
+    // MARK: - Restaurant list
+
+    /// Shows or hides a restaurant. The last shown one stays shown.
+    func setRestaurant(_ id: String, shown: Bool) {
+        if shown {
+            hiddenRestaurants.removeAll { $0 == id }
+        } else {
+            guard !hiddenRestaurants.contains(id),
+                  restaurants.count > 1 || !restaurants.contains(where: { $0.id == id })
+            else { return }
+            hiddenRestaurants.append(id)
+        }
+        reconcileRestaurants()
+    }
+
+    /// Moves a restaurant one place up (-1) or down (+1) among those the API
+    /// offers.
+    func moveRestaurant(_ id: String, by delta: Int) {
+        reconcileRestaurants()
+        let listed = restaurantOrder.indices.filter { index in
+            catalog.contains { $0.id == restaurantOrder[index] }
+        }
+        guard let position = listed.firstIndex(where: { restaurantOrder[$0] == id })
+        else { return }
+        let target = position + delta
+        guard listed.indices.contains(target) else { return }
+        restaurantOrder.swapAt(listed[position], listed[target])
+    }
+
+    private func updateCatalog(_ restaurants: [Restaurant]) {
+        guard !restaurants.isEmpty, restaurants != catalog else { return }
+        catalog = restaurants
+        reconcileRestaurants()
+    }
+
+    /// Brings the order and hidden list up to date with the catalog and keeps
+    /// the selection on a shown restaurant, as the Windows app does. A first
+    /// run shows the first ten, one per number key; later, a restaurant new to
+    /// the catalog goes at the end, shown unless ten are already shown.
+    private func reconcileRestaurants() {
+        var order = restaurantOrder
+        var hidden = hiddenRestaurants
+        let offered = Set(catalog.map(\.id))
+        for restaurant in catalog where !order.contains(restaurant.id) {
+            let shownCount = order.filter {
+                offered.contains($0) && !hidden.contains($0)
+            }.count
+            order.append(restaurant.id)
+            if shownCount >= 10 && !hidden.contains(restaurant.id) {
+                hidden.append(restaurant.id)
+            }
+        }
+        // Never leave the panel empty.
+        if !order.contains(where: { offered.contains($0) && !hidden.contains($0) }),
+           let first = order.first(where: { offered.contains($0) }) {
+            hidden.removeAll { $0 == first }
+        }
+        if order != restaurantOrder { restaurantOrder = order }
+        if hidden != hiddenRestaurants { hiddenRestaurants = hidden }
+
+        if !restaurants.contains(where: { $0.id == selectedRestaurantCode }),
+           let first = restaurants.first {
+            selectedRestaurantCode = first.id
+        }
+    }
+
     func selectPreviousRestaurant() {
         let previousIndex = (selectedRestaurantIndex - 1 + restaurants.count) % restaurants.count
         selectedRestaurantCode = restaurants[previousIndex].id
@@ -949,6 +1060,8 @@ final class AppModel: ObservableObject {
         static let launchAtLoginConfigured = "launchAtLoginConfigured"
         static let highlightedMeals = "highlightedMeals"
         static let highlightedIngredients = "highlightedIngredients"
+        static let restaurantOrder = "restaurantOrder"
+        static let hiddenRestaurants = "hiddenRestaurants"
         static let preloadAttempts = "backgroundPreloadAttempts"
         static let lastManualRefresh = "lastManualRefresh"
         static let legacyManualRefreshDates = "manualRefreshDates"

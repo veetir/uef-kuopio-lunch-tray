@@ -224,26 +224,37 @@ struct MenuPopoverView: View {
         }
     }
 
+    /// Where the open restaurant sits in the list: page dots, each one a
+    /// button that jumps to its restaurant.
+    private var restaurantIndex: some View {
+        let index = appModel.selectedRestaurantIndex
+        let count = appModel.restaurants.count
+        return HStack(spacing: 0) {
+            PageDots(count: count, index: index) { page in
+                guard page != index, appModel.restaurants.indices.contains(page) else { return }
+                // A jump, like the number keys: no arrow nudge.
+                panelState.nextSwitchIsJump = true
+                appModel.selectedRestaurantCode = appModel.restaurants[page].id
+            }
+            if MockMenus.isEnabled {
+                Text("  TEST")
+                    .font(LunchTrayFont.caption)
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+            }
+        }
+        .frame(height: 14)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: index)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(localized("Restaurant \(index + 1) of \(count)", "Ravintola \(index + 1)/\(count)"))
+    }
+
     private var menuHeader: some View {
         ZStack {
             VStack(spacing: 1) {
                 Text(appModel.selectedRestaurant.name)
                     .font(LunchTrayFont.title)
                     .lineLimit(1)
-                (
-                    Text("\(appModel.selectedRestaurantIndex + 1) / \(appModel.restaurants.count)")
-                    + (MockMenus.isEnabled
-                        ? Text("  TEST").foregroundColor(Color(nsColor: .systemOrange))
-                        : Text(""))
-                )
-                    .font(LunchTrayFont.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(Color.secondaryText)
-                    .rollingNumber(Double(appModel.selectedRestaurantIndex))
-                    .animation(
-                        reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8),
-                        value: appModel.selectedRestaurantIndex
-                    )
+                restaurantIndex
             }
             .overlay(alignment: .trailing) {
                 if appModel.isLoading {
@@ -269,8 +280,7 @@ struct MenuPopoverView: View {
                 // gets the name.
                 .accessibilityLabel(localized("Previous restaurant", "Edellinen ravintola"))
 
-                Spacer()
-
+                // Both arrows on the left, as in the Windows app.
                 Button {
                     switchedByArrowClick = true
                     appModel.selectNextRestaurant()
@@ -282,6 +292,8 @@ struct MenuPopoverView: View {
                 .buttonStyle(LunchTrayIconButtonStyle())
                 .foregroundStyle(appModel.accent.color)
                 .accessibilityLabel(localized("Next restaurant", "Seuraava ravintola"))
+
+                Spacer()
 
                 Button {
                     Task {
@@ -488,9 +500,11 @@ struct MenuPopoverView: View {
                             .lineLimit(1)
                         Spacer(minLength: 0)
                         if let hours = hoursText(menu, at: context.date) {
-                            hours
-                                .lineLimit(1)
-                                .fixedSize()
+                            HoursPeekLabel(
+                                text: hours.text,
+                                range: hours.canPeek ? hoursRange(menu) : nil,
+                                restaurantCode: appModel.selectedRestaurantCode
+                            )
                         }
                     }
                     .font(LunchTrayFont.body)
@@ -538,10 +552,20 @@ struct MenuPopoverView: View {
             .foregroundColor(.secondaryText)
     }
 
+    /// The published hours, styled like the status they replace, for
+    /// peeking.
+    private func hoursRange(_ menu: LunchMenu) -> Text {
+        Text(menu.lunchTime.normalizedWhitespace)
+            .fontWeight(.medium)
+            .foregroundColor(Color(nsColor: .labelColor))
+    }
+
     // Opening hours: in the text colour while lunch is on, grey once it is
     // over, and italic when closing soon. (Fading the grey further for
-    // "closed" would drop below AA contrast at this size.)
-    private func hoursText(_ menu: LunchMenu, at date: Date) -> Text? {
+    // "closed" would drop below AA contrast at this size.) canPeek is true
+    // when a status such as "Opens 10:30" stands in for the published hours,
+    // so clicking it can show them.
+    private func hoursText(_ menu: LunchMenu, at date: Date) -> (text: Text, canPeek: Bool)? {
         let hours = menu.lunchTime.normalizedWhitespace
         guard !hours.isEmpty else { return nil }
 
@@ -562,7 +586,7 @@ struct MenuPopoverView: View {
         if status == .closingSoon {
             hoursText = hoursText.italic()
         }
-        return hoursText
+        return (hoursText, shown != hours)
     }
 
     private func isToday(_ menuDate: String, at now: Date) -> Bool {
@@ -1302,14 +1326,51 @@ private struct RestaurantSwitchEffect: ViewModifier {
     }
 }
 
-private extension View {
-    // Odometer-style digit roll for the restaurant counter.
-    @ViewBuilder
-    func rollingNumber(_ value: Double) -> some View {
-        if #available(macOS 14.0, *) {
-            contentTransition(.numericText(value: value))
+/// The opening hours in the header. When the status format stands in for
+/// the published hours, clicking shows the hours for three seconds, and
+/// clicking again hides them straight away.
+private struct HoursPeekLabel: View {
+    let text: Text
+    let range: Text?
+    let restaurantCode: String
+    @State private var peeking = false
+    @State private var revert: Task<Void, Never>?
+
+    var body: some View {
+        let label = (peeking ? range : nil) ?? text
+        label
+            .lineLimit(1)
+            .fixedSize()
+            .contentTransition(.opacity)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: toggle)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(range.map { text + Text(", ") + $0 } ?? text)
+            .onChange(of: restaurantCode) { _ in hide(animated: false) }
+            .onDisappear { revert?.cancel() }
+    }
+
+    private func toggle() {
+        guard range != nil else { return }
+        if peeking {
+            hide(animated: true)
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.2)) { peeking = true }
+        revert = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { peeking = false }
+        }
+    }
+
+    private func hide(animated: Bool) {
+        revert?.cancel()
+        revert = nil
+        if animated {
+            withAnimation(.easeInOut(duration: 0.2)) { peeking = false }
         } else {
-            self
+            peeking = false
         }
     }
 }
