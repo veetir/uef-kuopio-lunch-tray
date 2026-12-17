@@ -22,11 +22,11 @@ struct SetupView: View {
             ScrollView {
                 Group {
                     switch step {
-                    case 0: restaurantsStep
-                    case 1: pricesStep
-                    case 2: dietLabelsStep
-                    case 3: layoutStep
-                    case 4: ingredientsStep
+                    case 0: pricesStep
+                    case 1: dietLabelsStep
+                    case 2: layoutStep
+                    case 3: ingredientsStep
+                    case 4: restaurantsStep
                     default: shortcutsStep
                     }
                 }
@@ -40,7 +40,7 @@ struct SetupView: View {
             HStack {
                 Spacer()
                 Button {
-                    if step == 4 { addTypedIngredient() }
+                    if step == 3 { addTypedIngredient() }
                     if step == stepCount - 1 {
                         // Run again from Settings: land on the menu, not back in Settings.
                         panelState.isShowingSettings = false
@@ -113,27 +113,7 @@ struct SetupView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Step 1: restaurants
-
-    private var restaurantsStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            heading(
-                localized("Restaurants", "Ravintolat"),
-                localized(
-                    "Choose the restaurants to show and their order.",
-                    "Valitse näytettävät ravintolat ja niiden järjestys."
-                )
-            )
-            RestaurantListEditor(
-                choices: appModel.restaurantChoices,
-                language: appModel.language,
-                setShown: { appModel.setRestaurant($0, shown: $1) },
-                move: { appModel.moveRestaurant($0, by: $1) }
-            )
-        }
-    }
-
-    // MARK: - Step 2: prices
+    // MARK: - Step 1: prices
 
     private var pricesStep: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -186,7 +166,7 @@ struct SetupView: View {
         }
     }
 
-    // MARK: - Step 3: diet labels
+    // MARK: - Step 2: diet labels
 
     private var dietLabelsStep: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -225,29 +205,28 @@ struct SetupView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Step 4: menu layout
+    // MARK: - Step 3: menu layout
 
     private var layoutStep: some View {
         VStack(alignment: .leading, spacing: 16) {
             heading(localized("Menu", "Ruokalista"))
             HStack(alignment: .top, spacing: 8) {
                 OptionCard(
-                    title: localized("Standard", "Tavallinen"),
-                    isSelected: appModel.lunchLayout != .compact,
+                    title: localized("With lunch names", "Lounaiden nimet"),
+                    isSelected: appModel.showLunchNames,
                     isDefault: true,
                     language: appModel.language,
-                    example: AnyView(menuExample(compact: false))
+                    example: AnyView(menuExample(showName: true))
                 ) {
-                    appModel.lunchLayout = .standard
+                    appModel.showLunchNames = true
                 }
                 OptionCard(
-                    title: localized("Compact", "Tiivis"),
-                    isSelected: appModel.lunchLayout == .compact,
-                    note: localized("Hides lunch names", "Piilottaa lounaiden nimet"),
+                    title: localized("Prices only", "Vain hinnat"),
+                    isSelected: !appModel.showLunchNames,
                     language: appModel.language,
-                    example: AnyView(menuExample(compact: true))
+                    example: AnyView(menuExample(showName: false))
                 ) {
-                    appModel.lunchLayout = .compact
+                    appModel.showLunchNames = false
                 }
             }
 
@@ -298,23 +277,26 @@ struct SetupView: View {
 
     /// A meal group as the panel draws it: the price on top, then the dish;
     /// the standard layout also names the group and gives it more room.
-    private func menuExample(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 3 : 5) {
-            Text("2,95 €")
-                .font(compact ? LunchTrayFont.smallStrong : LunchTrayFont.bodyStrong)
-            Text(localized("Chickpea stew", "Kikhernepataa"))
-                .font(compact ? LunchTrayFont.small : LunchTrayFont.body)
-            if !compact {
-                Text(localized("Vegetarian lunch", "Kasvislounas"))
-                    .font(LunchTrayFont.detail)
-                    .foregroundStyle(Color.secondaryText)
+    private func menuExample(showName: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("2,95 €")
+                    .font(LunchTrayFont.bodyStrong)
+                if showName {
+                    Text(localized("Vegetarian", "Kasvis"))
+                        .font(LunchTrayFont.detail)
+                        .foregroundStyle(Color.secondaryText)
+                }
             }
+            Text(localized("Chickpea stew", "Kikhernepataa"))
+                .font(LunchTrayFont.body)
+                .padding(.leading, 8)
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Step 5: ingredients
+    // MARK: - Step 4: ingredients
 
     private var ingredientsStep: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -413,6 +395,31 @@ struct SetupView: View {
         )
         .animation(.easeOut(duration: 0.2), value: tinted)
         .padding(.top, 4)
+    }
+
+    // MARK: - Step 5: restaurants
+
+    private var restaurantsStep: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            heading(
+                localized("Restaurants", "Ravintolat"),
+                localized(
+                    "Choose the restaurants to show and their order. Mark the one closest to you with the pin to sort the others by walking distance (OpenStreetMap).",
+                    "Valitse näytettävät ravintolat ja niiden järjestys. Merkitse lähin nastalla, niin muut järjestetään kävelymatkan mukaan (OpenStreetMap)."
+                )
+            )
+            RestaurantListEditor(
+                choices: appModel.restaurantChoices,
+                language: appModel.language,
+                setShown: { appModel.setRestaurant($0, shown: $1) },
+                move: { appModel.moveRestaurant($0, by: $1) },
+                nearest: appModel.nearestRestaurant,
+                markNearest: appModel.canSortByDistance
+                    ? { appModel.markNearestRestaurant($0) }
+                    : nil
+            )
+            .task { await appModel.refreshCatalogIfNeeded() }
+        }
     }
 
     // MARK: - Step 6: keyboard shortcuts

@@ -438,7 +438,7 @@ struct MenuPopoverView: View {
                                     isOnlyGroup: menu.groupsWithItems.count == 1,
                                     priceText: appModel.displayPrice(for: group),
                                     showAllergens: appModel.showAllergens,
-                                    layout: appModel.lunchLayout,
+                                    showName: appModel.showLunchNames,
                                     expandedMealID: $expandedMealID
                                 )
                                 .background(MenuItemScrollAnchor())
@@ -677,86 +677,49 @@ private struct MenuGroupView: View {
     let isOnlyGroup: Bool
     let priceText: String
     let showAllergens: Bool
-    let layout: LunchLayout
+    let showName: Bool
     @Binding var expandedMealID: String?
 
-    @ViewBuilder
     var body: some View {
-        switch layout {
-        case .legacy:
-            legacyView
-        case .standard:
-            standardView
-        case .compact:
-            compactView
-        }
-    }
-
-    private var legacyView: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !category.isEmpty || !priceText.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    if !category.isEmpty {
-                        Text(category)
-                            .font(LunchTrayFont.bodyStrong)
-                    }
-                    if !priceText.isEmpty {
-                        Text(priceText)
-                            .font(LunchTrayFont.small)
-                            .foregroundStyle(Color.secondaryText)
-                            .monospacedDigit()
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-
-            componentRows(compact: false)
-        }
-    }
-
-    private var standardView: some View {
         VStack(alignment: .leading, spacing: 9) {
-            priceHeader(font: LunchTrayFont.bodyStrong)
-            componentRows(compact: false)
-                .padding(.leading, usesPriceIndent ? 8 : 0)
-            if !category.isEmpty {
+            if hasHeader {
+                header
+            }
+            componentRows
+                .padding(.leading, hasHeader ? 8 : 0)
+        }
+    }
+
+    /// "5,60 €  Lunch": the price leads, the lunch's name follows on the
+    /// same line in grey.
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if !priceText.isEmpty {
+                Text(priceText)
+                    .font(LunchTrayFont.bodyStrong)
+                    .monospacedDigit()
+            }
+            if showsName {
                 Text(category)
                     .font(LunchTrayFont.detail)
                     .foregroundStyle(Color.secondaryText)
-                    .padding(.leading, usesPriceIndent ? 8 : 0)
             }
         }
+        .textSelection(.enabled)
     }
 
-    private var compactView: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            priceHeader(font: LunchTrayFont.smallStrong)
-            componentRows(compact: true)
-                .padding(.leading, usesPriceIndent ? 8 : 0)
-        }
-    }
+    private var showsName: Bool { showName && !category.isEmpty }
+    private var hasHeader: Bool { !priceText.isEmpty || showsName }
 
-    @ViewBuilder
-    private func priceHeader(font: Font) -> some View {
-        if !priceText.isEmpty {
-            Text(priceText)
-                .font(font)
-                .monospacedDigit()
-                .textSelection(.enabled)
-        }
-    }
-
-    @ViewBuilder
-    private func componentRows(compact: Bool) -> some View {
+    private var componentRows: some View {
         // Tight rows: each already has its own padding, and the gap between
         // groups is what separates meals.
-        VStack(alignment: .leading, spacing: compact ? 0 : 2) {
+        VStack(alignment: .leading, spacing: 2) {
         ForEach(Array(group.components.enumerated()), id: \.offset) { index, component in
             mealRow(
                 component: component,
                 detail: group.detail(at: index),
                 rowID: "\(group.id)-\(index)",
-                compact: compact,
                 isSide: group.isSide(at: index, isOnlyGroup: isOnlyGroup)
             )
         }
@@ -767,7 +730,6 @@ private struct MenuGroupView: View {
         component: String,
         detail: RecipeDetail?,
         rowID: String,
-        compact: Bool,
         isSide: Bool
     ) -> some View {
         let parts = ComponentParts(component)
@@ -780,7 +742,7 @@ private struct MenuGroupView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 7) {
-                mealText(parts: parts, compact: compact, isSide: isSide)
+                mealText(parts: parts, isSide: isSide)
 
                 Spacer(minLength: 4)
 
@@ -858,47 +820,29 @@ private struct MenuGroupView: View {
     private var sideIndent: CGFloat { 12 }
 
     @ViewBuilder
-    private func mealText(parts: ComponentParts, compact: Bool, isSide: Bool) -> some View {
-        // Main dishes a step heavier, sides in the secondary grey. Medium
-        // rather than semibold: the price headings are semibold at the same
-        // size and should stay the strongest line.
-        let weight: Font.Weight = isSide ? .regular : .medium
+    private func mealText(parts: ComponentParts, isSide: Bool) -> some View {
+        // Main dishes are the strongest line, a point larger than the
+        // prices; sides stay regular in the secondary grey.
+        let font = isSide ? LunchTrayFont.body : LunchTrayFont.mainDish
         let color: Color = isSide ? .secondaryText : .primary
-        if compact, showAllergens, !parts.diets.isEmpty {
-            (
-                parts.nameText(showingDiets: showAllergens, dietColor: .secondaryText)
-                    .foregroundColor(color)
-                + Text("  \(parts.diets)")
-                    .foregroundColor(.secondaryText)
-            )
-            .font(LunchTrayFont.small.weight(weight))
-            .lineSpacing(1)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-        } else {
-            VStack(alignment: .leading, spacing: 3) {
-                parts.nameText(showingDiets: showAllergens, dietColor: .secondaryText)
-                    .font(LunchTrayFont.body.weight(weight))
-                    .foregroundStyle(color)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 3) {
+            parts.nameText(showingDiets: showAllergens, dietColor: .secondaryText)
+                .font(font)
+                .foregroundStyle(color)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if showAllergens, !parts.diets.isEmpty {
+                Text(parts.diets)
+                    .font(LunchTrayFont.detail)
+                    .foregroundStyle(Color.secondaryText)
                     .textSelection(.enabled)
-                if showAllergens, !parts.diets.isEmpty {
-                    Text(parts.diets)
-                        .font(LunchTrayFont.detail)
-                        .foregroundStyle(Color.secondaryText)
-                        .textSelection(.enabled)
-                }
             }
         }
     }
 
     private var category: String {
         group.name
-    }
-
-    private var usesPriceIndent: Bool {
-        layout != .legacy && !priceText.isEmpty
     }
 
     private func localized(_ english: String, _ finnish: String) -> String {

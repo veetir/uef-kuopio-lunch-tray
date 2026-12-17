@@ -183,8 +183,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    @Published var lunchLayout: LunchLayout {
-        didSet { defaults.set(lunchLayout.rawValue, forKey: Keys.lunchLayout) }
+    /// The lunch's name ("Lunch", "Vegetable lunch") after its price.
+    @Published var showLunchNames: Bool {
+        didSet { defaults.set(showLunchNames, forKey: Keys.showLunchNames) }
     }
 
     @Published var hoursFormat: HoursFormat {
@@ -219,6 +220,14 @@ final class AppModel: ObservableObject {
 
     /// Every restaurant the API offers, in the API's order.
     @Published private(set) var catalog: [Restaurant]
+
+    /// The restaurant the user marked as closest to them. Always one:
+    /// Snellmania, first in the default order, until the user picks another.
+    @Published private(set) var nearestRestaurant: String {
+        didSet { defaults.set(nearestRestaurant, forKey: Keys.nearestRestaurant) }
+    }
+
+    private var isRefreshingCatalog = false
 
     /// Every restaurant the user has seen, in their order. Restaurants the API
     /// drops stay listed, so one that returns keeps its place and visibility.
@@ -307,7 +316,14 @@ final class AppModel: ObservableObject {
         self.service = service
         self.loginItemService = loginItemService
         self.nowProvider = nowProvider
-        catalog = Restaurant.fallbackRestaurants
+        // The last catalog from the API, so its extras (locations) survive a
+        // relaunch; the built-in list until the first fetch.
+        catalog = defaults.data(forKey: Keys.restaurantCatalog)
+            .flatMap { try? JSONDecoder().decode([Restaurant].self, from: $0) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+            ?? Restaurant.fallbackRestaurants
+        nearestRestaurant = defaults.string(forKey: Keys.nearestRestaurant)
+            ?? "snellmania"
         restaurantOrder = defaults.stringArray(forKey: Keys.restaurantOrder) ?? []
         hiddenRestaurants = defaults.stringArray(forKey: Keys.hiddenRestaurants) ?? []
 
@@ -325,9 +341,10 @@ final class AppModel: ObservableObject {
         showAllergens = defaults.object(forKey: Keys.showAllergens) as? Bool ?? true
         showCarbonEmissions =
             defaults.object(forKey: Keys.showCarbonEmissions) as? Bool ?? true
-        lunchLayout = LunchLayout(
-            rawValue: defaults.string(forKey: Keys.lunchLayout) ?? ""
-        ) ?? .standard
+        // Replaces the old Classic/Standard/Compact layouts: only Compact
+        // hid the names.
+        showLunchNames = defaults.object(forKey: Keys.showLunchNames) as? Bool
+            ?? (defaults.string(forKey: Keys.lunchLayout) != "compact")
         hoursFormat = HoursFormat(
             rawValue: defaults.string(forKey: Keys.hoursFormat) ?? ""
         ) ?? .range
@@ -847,9 +864,70 @@ final class AppModel: ObservableObject {
         restaurantOrder.swapAt(listed[position], listed[target])
     }
 
+    /// Whether the catalog knows where the restaurants are.
+    var canSortByDistance: Bool {
+        catalog.filter { $0.location != nil }.count > 1
+    }
+
+    /// Marks `id` as closest to the user: puts it first and the rest by
+    /// distance from it, and opens it. A one-time sort: the arrows can still
+    /// adjust the order afterwards.
+    func markNearestRestaurant(_ id: String) {
+        nearestRestaurant = id
+        sortRestaurantsByDistance(from: id)
+    }
+
+    /// Fetches the catalog when it has no locations or walking distances
+    /// yet: the snapshot that carries it is otherwise only fetched when a
+    /// menu is missing.
+    func refreshCatalogIfNeeded() async {
+        let isComplete = canSortByDistance
+            && catalog.contains { $0.walkingMetres != nil }
+        guard !isComplete, !isRefreshingCatalog else { return }
+        isRefreshingCatalog = true
+        defer { isRefreshingCatalog = false }
+        let requestedLanguage = language
+        guard let daily = try? await service.fetchDailySnapshot(
+            language: requestedLanguage,
+            now: nowProvider(),
+            cachePolicy: .reloadRevalidatingCacheData
+        ) else { return }
+        updateCatalog(daily.restaurants)
+        if requestedLanguage == language {
+            for menu in daily.menus { cache.save(menu) }
+        }
+    }
+
+    /// Restaurants without a location keep their places after the others.
+    private func sortRestaurantsByDistance(from id: String) {
+        reconcileRestaurants()
+        let byID = Dictionary(
+            catalog.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard let origin = byID[id], origin.location != nil else { return }
+        let distances = restaurantOrder.enumerated().compactMap { offset, other in
+            byID[other].flatMap { origin.distance(to: $0) }.map { (offset, other, $0) }
+        }
+        let sorted = distances
+            // The chosen one first even when another shares its building;
+            // ties keep their current order.
+            .sorted { left, right in
+                (left.1 == id ? 0 : 1, left.2, left.0)
+                    < (right.1 == id ? 0 : 1, right.2, right.0)
+            }
+            .map(\.1)
+        restaurantOrder = sorted + restaurantOrder.filter { !sorted.contains($0) }
+        hiddenRestaurants.removeAll { $0 == id }
+        selectedRestaurantCode = id
+    }
+
     private func updateCatalog(_ restaurants: [Restaurant]) {
         guard !restaurants.isEmpty, restaurants != catalog else { return }
         catalog = restaurants
+        if let data = try? JSONEncoder().encode(restaurants) {
+            defaults.set(data, forKey: Keys.restaurantCatalog)
+        }
         reconcileRestaurants()
     }
 
@@ -1053,6 +1131,9 @@ final class AppModel: ObservableObject {
         static let showAllergens = "showAllergens"
         static let showCarbonEmissions = "showCarbonEmissions"
         static let lunchLayout = "lunchLayout"
+        static let showLunchNames = "showLunchNames"
+        static let restaurantCatalog = "restaurantCatalog"
+        static let nearestRestaurant = "nearestRestaurant"
         static let accent = "accent"
         static let hoursFormat = "hoursFormat"
         static let highlightColor = "highlightColor"

@@ -33,6 +33,18 @@ final class SettingsState: ObservableObject {
         appModel.moveRestaurant(id, by: delta)
     }
 
+    var canSortByDistance: Bool { appModel.canSortByDistance }
+    var nearestRestaurant: String { appModel.nearestRestaurant }
+
+    func markNearestRestaurant(_ id: String) {
+        objectWillChange.send()
+        appModel.markNearestRestaurant(id)
+    }
+
+    func refreshCatalogIfNeeded() async {
+        await appModel.refreshCatalogIfNeeded()
+    }
+
     func binding<Value>(
         _ keyPath: ReferenceWritableKeyPath<AppModel, Value>
     ) -> Binding<Value> {
@@ -118,7 +130,11 @@ private struct RestaurantSettingsPage: View {
                     choices: settings.restaurantChoices,
                     language: .en,
                     setShown: settings.setRestaurant,
-                    move: settings.moveRestaurant
+                    move: settings.moveRestaurant,
+                    nearest: settings.nearestRestaurant,
+                    markNearest: settings.canSortByDistance
+                        ? { settings.markNearestRestaurant($0) }
+                        : nil
                 )
             } header: {
                 Button(action: back) {
@@ -132,10 +148,22 @@ private struct RestaurantSettingsPage: View {
                 .buttonStyle(.plain)
                 .help("Back to Settings")
             } footer: {
-                Text("The arrows and number keys go through the shown restaurants in this order.")
-                    .foregroundStyle(Color.secondaryText)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("The arrows and number keys go through the shown restaurants in this order.")
+                    if settings.canSortByDistance {
+                        Text("\(Image(systemName: "location")) Mark the restaurant closest to you to sort the others by walking distance from it.")
+                        // Attribution the OpenStreetMap licence asks for.
+                        Link(
+                            "Walking distances © OpenStreetMap contributors",
+                            destination: URL(string: "https://www.openstreetmap.org/copyright")!
+                        )
+                        .font(LunchTrayFont.detail)
+                    }
+                }
+                .foregroundStyle(Color.secondaryText)
             }
         }
+        .task { await settings.refreshCatalogIfNeeded() }
     }
 }
 
@@ -189,15 +217,10 @@ private struct SettingsForm: View {
                 }
                 .buttonStyle(.plain)
 
-                Picker(
-                    "Lunch item layout",
-                    selection: settings.binding(\.lunchLayout)
-                ) {
-                    ForEach(LunchLayout.allCases) { layout in
-                        Text(layout.title).tag(layout)
-                    }
-                }
-                .pickerStyle(.segmented)
+                Toggle(
+                    "Show lunch names",
+                    isOn: settings.binding(\.showLunchNames)
+                )
 
                 Picker("Opening hours", selection: settings.binding(\.hoursFormat)) {
                     ForEach(HoursFormat.allCases) { format in
@@ -347,6 +370,10 @@ struct RestaurantListEditor: View {
     let language: AppLanguage
     let setShown: (String, Bool) -> Void
     let move: (String, Int) -> Void
+    /// The restaurant marked as closest to the user.
+    var nearest: String? = nil
+    /// Offered only when the restaurants' locations are known.
+    var markNearest: ((String) -> Void)? = nil
 
     private var shownCount: Int { choices.filter(\.isShown).count }
 
@@ -385,6 +412,10 @@ struct RestaurantListEditor: View {
 
                     Spacer(minLength: 8)
 
+                    if let markNearest, choice.restaurant.location != nil {
+                        nearestButton(choice: choice, mark: markNearest)
+                    }
+
                     moveButton("chevron.up", choice: choice, delta: -1)
                         .disabled(index == 0)
                     moveButton("chevron.down", choice: choice, delta: 1)
@@ -394,6 +425,38 @@ struct RestaurantListEditor: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: choices)
+    }
+
+    /// "Which restaurant is closest to you?" instead of asking for the
+    /// computer's location. The marked one shows a filled pin; the others a
+    /// faint outline. Like radio buttons, the mark moves but never clears:
+    /// a list sorted from no restaurant would make no sense.
+    private func nearestButton(
+        choice: RestaurantChoice,
+        mark: @escaping (String) -> Void
+    ) -> some View {
+        let isNearest = choice.id == nearest
+        return Button {
+            if !isNearest { mark(choice.id) }
+        } label: {
+            Image(systemName: isNearest ? "location.fill" : "location")
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isNearest ? Color.accentColor : Color.secondaryText.opacity(0.45))
+        .help(
+            isNearest
+                ? (language == .fi ? "Lähin sinua" : "Closest to you")
+                : (language == .fi ? "Merkitse lähimmäksi ja järjestä muut kävelymatkan mukaan" : "Mark as closest to you and sort the others by walking distance")
+        )
+        .accessibilityLabel(
+            language == .fi
+                ? "Lähin ravintola: \(choice.restaurant.name)"
+                : "Closest restaurant: \(choice.restaurant.name)"
+        )
+        .accessibilityAddTraits(isNearest ? .isSelected : [])
     }
 
     /// "1"–"9" and "0" for the first ten shown restaurants.

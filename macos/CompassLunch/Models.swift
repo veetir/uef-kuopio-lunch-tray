@@ -117,22 +117,6 @@ enum HoursFormat: String, CaseIterable, Identifiable {
     }
 }
 
-enum LunchLayout: String, CaseIterable, Identifiable, Codable {
-    case legacy
-    case standard
-    case compact
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .legacy: "Classic"
-        case .standard: "Standard"
-        case .compact: "Compact"
-        }
-    }
-}
-
 struct LocalDate: Hashable, Comparable, Codable {
     let year: Int
     let month: Int
@@ -213,11 +197,40 @@ struct RestaurantChoice: Identifiable, Equatable {
     var id: String { restaurant.id }
 }
 
+/// A point on the map, from the API's optional restaurant `location`.
+struct GeoPoint: Hashable, Codable {
+    let lat: Double
+    let lon: Double
+
+    /// Straight-line distance in metres. Flat-earth maths is plenty within
+    /// one campus.
+    func distance(to other: GeoPoint) -> Double {
+        let metresPerDegree = 111_195.0
+        let dy = (other.lat - lat) * metresPerDegree
+        let dx = (other.lon - lon) * metresPerDegree
+            * cos((lat + other.lat) / 2 * .pi / 180)
+        return (dx * dx + dy * dy).squareRoot()
+    }
+}
+
 struct Restaurant: Identifiable, Hashable, Codable {
     let id: String
     let name: String
     let pageURL: URL?
     let languages: [AppLanguage]
+    /// Missing from older API responses and from the built-in list.
+    var location: GeoPoint? = nil
+    /// Walking metres to other restaurants by id, where the API knows them.
+    var walkingMetres: [String: Double]? = nil
+
+    /// Walking distance when known, straight-line otherwise.
+    func distance(to other: Restaurant) -> Double? {
+        if let metres = walkingMetres?[other.id] ?? other.walkingMetres?[id] {
+            return metres
+        }
+        guard let location, let otherLocation = other.location else { return nil }
+        return location.distance(to: otherLocation)
+    }
 
     static let fallbackRestaurants: [Restaurant] = [
         Restaurant(id: "snellmania", name: "Snellmania", pageURL: nil, languages: [.fi, .en]),

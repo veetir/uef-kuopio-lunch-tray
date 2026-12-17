@@ -222,6 +222,8 @@ private struct APIRestaurant: Decodable {
     let order: Int
     let name: APILocalizedText
     let websiteURL: String?
+    let location: GeoPoint?
+    let walkingMetres: [String: Double]?
     let languages: [String]
 
     enum CodingKeys: String, CodingKey {
@@ -229,7 +231,24 @@ private struct APIRestaurant: Decodable {
         case order
         case name
         case websiteURL = "websiteUrl"
+        case location
+        case walkingMetres
         case languages
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        order = try container.decode(Int.self, forKey: .order)
+        name = try container.decode(APILocalizedText.self, forKey: .name)
+        websiteURL = try container.decodeIfPresent(String.self, forKey: .websiteURL)
+        // Optional extra: a malformed location must not lose the restaurant.
+        location = try? container.decodeIfPresent(GeoPoint.self, forKey: .location)
+        walkingMetres = try? container.decodeIfPresent(
+            [String: Double].self,
+            forKey: .walkingMetres
+        )
+        languages = try container.decode([String].self, forKey: .languages)
     }
 
     func model(language: AppLanguage) -> Restaurant {
@@ -237,7 +256,9 @@ private struct APIRestaurant: Decodable {
             id: id,
             name: language == .fi ? name.fi : name.en,
             pageURL: websiteURL.flatMap(URL.init(string:)),
-            languages: languages.compactMap(AppLanguage.init(rawValue:))
+            languages: languages.compactMap(AppLanguage.init(rawValue:)),
+            location: location,
+            walkingMetres: walkingMetres
         )
     }
 }

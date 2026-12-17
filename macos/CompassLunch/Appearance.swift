@@ -141,7 +141,9 @@ enum AppAppearance {
 enum LunchTrayFont {
     /// Restaurant name and other panel titles.
     static let title = Font.system(size: 15, weight: .semibold)
-    /// Dish names.
+    /// Main dish names.
+    static let mainDish = Font.system(size: 15, weight: .semibold)
+    /// Side dish names.
     static let body = Font.system(size: 14)
     /// Menu category and price headers.
     static let bodyStrong = Font.system(size: 14, weight: .semibold)

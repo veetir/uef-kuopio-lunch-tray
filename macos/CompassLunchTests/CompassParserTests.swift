@@ -148,12 +148,6 @@ final class CompassParserTests: XCTestCase {
         )
     }
 
-    func testLunchLayoutTitles() {
-        XCTAssertEqual(LunchLayout.legacy.title, "Classic")
-        XCTAssertEqual(LunchLayout.standard.title, "Standard")
-        XCTAssertEqual(LunchLayout.compact.title, "Compact")
-    }
-
     func testClosureNoticeUsesOnlyTheInclusiveEndDate() {
         let closure = SeasonalClosure(
             start: LocalDate(year: 2026, month: 6, day: 18),
