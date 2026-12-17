@@ -387,6 +387,24 @@ describe("provider normalization", () => {
     expect(parsed.groups.map(group => group.sortOrder)).toEqual([0, 1, 2, 3, 4]);
   });
 
+  it("gives Sorrento's diet tags in their own paragraph to the dish above", () => {
+    const parsed = parseSorrento(
+      `<p>Tiistai 15.12.2026</p>` +
+        `<p>Pollo alla Sarda (Paistettua kananleikettä kermaisessa juusto-perunakastikkeessa)</p>` +
+        `<p><span class="Apple-converted-space">\u00a0</span>G,<span class="Apple-converted-space">\u00a0 </span>L</p>` +
+        `<p>Roomalainen focacciapizzabuffet</p>`,
+      "fi",
+      "2026-12-15"
+    );
+    expect(parsed.groups.map(group => group.items)).toEqual([
+      [
+        { id: "item-1", name: "Pollo alla Sarda", tags: ["G", "L"] },
+        { id: "item-1-fi", name: "Paistettua kananleikettä kermaisessa juusto-perunakastikkeessa" }
+      ],
+      [{ id: "item-2", name: "Roomalainen focacciapizzabuffet" }]
+    ]);
+  });
+
   it("keeps a Sorrento dish whole when its brackets only hold diet codes", () => {
     const parsed = parseSorrento(
       `<p>Keskiviikko 9.12.2026</p><p>Risotto alla Milanese (G, L)</p>` +

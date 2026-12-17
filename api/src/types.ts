@@ -12,6 +12,11 @@ export interface ClosurePeriod {
   reason?: Partial<LocalizedText>;
 }
 
+export interface GeoPoint {
+  lat: number;
+  lon: number;
+}
+
 export type Weekday = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
 
 // A weekday on which the restaurant is regularly closed. It only explains a
@@ -26,6 +31,12 @@ export interface PublicRestaurant {
   order: number;
   name: LocalizedText;
   websiteUrl: string | null;
+  /** Where the restaurant is, for sorting by distance. Optional: a new
+   * restaurant can be listed before anyone has looked it up. */
+  location?: GeoPoint;
+  /** Walking metres to other restaurants by id, for sorting by distance
+   * where paths are far from straight. A missing pair means unknown. */
+  walkingMetres?: Record<string, number>;
   languages: Language[];
   closures: ClosurePeriod[];
 }
@@ -54,7 +65,14 @@ export interface ApiConfiguration {
   revision: string;
   cacheRevision: string;
   cacheFallbackRevisions?: string[];
+  walkingDistances?: WalkingDistance[];
   restaurants: RestaurantConfiguration[];
+}
+
+/** Walking distance between two restaurants, either way round. */
+export interface WalkingDistance {
+  between: [string, string];
+  metres: number;
 }
 
 export type ServiceStatus = "serving" | "closed" | "noMenu" | "unknown";

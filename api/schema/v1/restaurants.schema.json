@@ -23,6 +23,23 @@
     }
   },
   "$defs": {
+    "geoPoint": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["lat", "lon"],
+      "properties": {
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        }
+      }
+    },
     "localizedText": {
       "type": "object",
       "additionalProperties": true,
@@ -91,6 +108,16 @@
         "websiteUrl": {
           "type": ["string", "null"],
           "format": "uri"
+        },
+        "location": {
+          "$ref": "#/$defs/geoPoint"
+        },
+        "walkingMetres": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          }
         },
         "languages": {
           "type": "array",

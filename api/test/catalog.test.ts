@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assertValidClosures,
+  assertValidWalkingDistances,
   cacheRevisions,
   publicRestaurant,
   restaurantCatalog,
@@ -47,6 +48,51 @@ describe("restaurant catalogue", () => {
     expect(publicRestaurant("tietoteknia")?.websiteUrl).toBe(
       "https://www.compass-group.fi/ravintolat-ja-ruokalistat/foodco/kaupungit/kuopio/tietoteknia/"
     );
+  });
+
+  it("places every restaurant on the Kuopio campus", () => {
+    for (const restaurant of restaurantConfigurations()) {
+      const { lat, lon } = publicRestaurant(restaurant.id)?.location ?? {};
+      expect(lat, restaurant.id).toBeGreaterThan(62.87);
+      expect(lat, restaurant.id).toBeLessThan(62.91);
+      expect(lon, restaurant.id).toBeGreaterThan(27.6);
+      expect(lon, restaurant.id).toBeLessThan(27.68);
+    }
+  });
+
+  it("publishes walking distances both ways round", () => {
+    expect(publicRestaurant("snellmania")?.walkingMetres?.tietoteknia).toBe(400);
+    expect(publicRestaurant("tietoteknia")?.walkingMetres?.snellmania).toBe(400);
+    expect(publicRestaurant("antell-highway")?.walkingMetres?.["antell-round"]).toBe(740);
+  });
+
+  it("knows the walking distance between every pair of located restaurants", () => {
+    const located = restaurantConfigurations().filter(({ location }) => location);
+    for (const from of located) {
+      for (const to of located) {
+        if (from.id === to.id) continue;
+        expect(
+          publicRestaurant(from.id)?.walkingMetres?.[to.id],
+          `${from.id}–${to.id}`
+        ).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it("rejects walking distances to unknown or repeated restaurants", () => {
+    const restaurants = [{ id: "a" }, { id: "b" }];
+    expect(() =>
+      assertValidWalkingDistances(restaurants, [{ between: ["a", "c"], metres: 1 }])
+    ).toThrow();
+    expect(() =>
+      assertValidWalkingDistances(restaurants, [
+        { between: ["a", "b"], metres: 1 },
+        { between: ["b", "a"], metres: 2 }
+      ])
+    ).toThrow();
+    expect(() =>
+      assertValidWalkingDistances(restaurants, [{ between: ["a", "b"], metres: 1 }])
+    ).not.toThrow();
   });
 
   it("keeps cache generations ordered and unique", () => {

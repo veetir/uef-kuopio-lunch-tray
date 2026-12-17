@@ -1,6 +1,7 @@
 import rawConfiguration from "../config/restaurants.json";
 import type {
   ApiConfiguration,
+  WalkingDistance,
   PublicRestaurant,
   RestaurantCatalog,
   RestaurantConfiguration
@@ -11,6 +12,47 @@ const weekdays = new Set(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
 const configuration = rawConfiguration as ApiConfiguration;
 assertValidClosures(configuration.restaurants);
 assertValidWeeklyClosures(configuration.restaurants);
+assertValidWalkingDistances(
+  configuration.restaurants,
+  configuration.walkingDistances ?? []
+);
+const walkingMetres = walkingMetresByRestaurant(
+  configuration.walkingDistances ?? []
+);
+
+export function assertValidWalkingDistances(
+  restaurants: Array<Pick<RestaurantConfiguration, "id">>,
+  distances: WalkingDistance[]
+): void {
+  const ids = new Set(restaurants.map(({ id }) => id));
+  const seen = new Set<string>();
+  for (const { between, metres } of distances) {
+    const [from, to] = between;
+    const key = [from, to].sort().join("|");
+    if (
+      !ids.has(from) ||
+      !ids.has(to) ||
+      from === to ||
+      seen.has(key) ||
+      !Number.isFinite(metres) ||
+      metres < 0
+    ) {
+      throw new Error(`Invalid walking distance ${from}–${to}`);
+    }
+    seen.add(key);
+  }
+}
+
+function walkingMetresByRestaurant(
+  distances: WalkingDistance[]
+): Map<string, Record<string, number>> {
+  const result = new Map<string, Record<string, number>>();
+  for (const { between: [from, to], metres } of distances) {
+    result.set(from, { ...result.get(from), [to]: metres });
+    result.set(to, { ...result.get(to), [from]: metres });
+  }
+  return result;
+}
 
 export function assertValidWeeklyClosures(
   restaurants: Array<Pick<RestaurantConfiguration, "id" | "closedWeekdays">>
@@ -57,10 +99,20 @@ function toPublicRestaurant(
     order,
     name,
     websiteUrl,
+    location,
     languages,
     closures
   } = restaurant;
-  return { id, order, name, websiteUrl, languages, closures };
+  return {
+    id,
+    order,
+    name,
+    websiteUrl,
+    ...(location ? { location } : {}),
+    ...(walkingMetres.has(id) ? { walkingMetres: walkingMetres.get(id) } : {}),
+    languages,
+    closures
+  };
 }
 
 export function restaurantConfigurations(): RestaurantConfiguration[] {

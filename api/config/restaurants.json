@@ -1,7 +1,54 @@
 {
-  "revision": "2026-12-03",
-  "cacheRevision": "2026-12-09.1",
-  "cacheFallbackRevisions": ["2026-12-03.1", "2026-12-02.1", "2026-11-20.1", "2026-10-16.1", "2026-10-12.1", "2026-10-07.1", "2026-08-03.1", "2026-07-29.1", "2026-07-28.1", "2026-07-27"],
+  "revision": "2026-12-15",
+  "cacheRevision": "2026-12-15.1",
+  "cacheFallbackRevisions": ["2026-12-14.1", "2026-12-09.1", "2026-12-03.1", "2026-12-02.1", "2026-11-20.1", "2026-10-16.1", "2026-10-12.1", "2026-10-07.1", "2026-08-03.1", "2026-07-29.1", "2026-07-28.1", "2026-07-27"],
+  "walkingDistances": [
+    { "between": ["snellmania", "cafe-snellari"], "metres": 0 },
+    { "between": ["snellmania", "canthia"], "metres": 570 },
+    { "between": ["snellmania", "tietoteknia"], "metres": 400 },
+    { "between": ["snellmania", "hyva-huomen-bioteknia"], "metres": 410 },
+    { "between": ["snellmania", "antell-round"], "metres": 480 },
+    { "between": ["snellmania", "antell-highway"], "metres": 520 },
+    { "between": ["snellmania", "mediteknia"], "metres": 670 },
+    { "between": ["snellmania", "pranzeria-sorrento"], "metres": 750 },
+    { "between": ["snellmania", "caari"], "metres": 620 },
+    { "between": ["cafe-snellari", "canthia"], "metres": 570 },
+    { "between": ["cafe-snellari", "tietoteknia"], "metres": 400 },
+    { "between": ["cafe-snellari", "hyva-huomen-bioteknia"], "metres": 410 },
+    { "between": ["cafe-snellari", "antell-round"], "metres": 480 },
+    { "between": ["cafe-snellari", "antell-highway"], "metres": 520 },
+    { "between": ["cafe-snellari", "mediteknia"], "metres": 670 },
+    { "between": ["cafe-snellari", "pranzeria-sorrento"], "metres": 750 },
+    { "between": ["cafe-snellari", "caari"], "metres": 620 },
+    { "between": ["canthia", "tietoteknia"], "metres": 740 },
+    { "between": ["canthia", "hyva-huomen-bioteknia"], "metres": 930 },
+    { "between": ["canthia", "antell-round"], "metres": 1040 },
+    { "between": ["canthia", "antell-highway"], "metres": 870 },
+    { "between": ["canthia", "mediteknia"], "metres": 340 },
+    { "between": ["canthia", "pranzeria-sorrento"], "metres": 530 },
+    { "between": ["canthia", "caari"], "metres": 670 },
+    { "between": ["tietoteknia", "hyva-huomen-bioteknia"], "metres": 440 },
+    { "between": ["tietoteknia", "antell-round"], "metres": 460 },
+    { "between": ["tietoteknia", "antell-highway"], "metres": 500 },
+    { "between": ["tietoteknia", "mediteknia"], "metres": 840 },
+    { "between": ["tietoteknia", "pranzeria-sorrento"], "metres": 730 },
+    { "between": ["tietoteknia", "caari"], "metres": 600 },
+    { "between": ["hyva-huomen-bioteknia", "antell-round"], "metres": 220 },
+    { "between": ["hyva-huomen-bioteknia", "antell-highway"], "metres": 920 },
+    { "between": ["hyva-huomen-bioteknia", "mediteknia"], "metres": 1030 },
+    { "between": ["hyva-huomen-bioteknia", "pranzeria-sorrento"], "metres": 1150 },
+    { "between": ["hyva-huomen-bioteknia", "caari"], "metres": 1020 },
+    { "between": ["antell-round", "antell-highway"], "metres": 740 },
+    { "between": ["antell-round", "mediteknia"], "metres": 1130 },
+    { "between": ["antell-round", "pranzeria-sorrento"], "metres": 1190 },
+    { "between": ["antell-round", "caari"], "metres": 1060 },
+    { "between": ["antell-highway", "mediteknia"], "metres": 960 },
+    { "between": ["antell-highway", "pranzeria-sorrento"], "metres": 420 },
+    { "between": ["antell-highway", "caari"], "metres": 290 },
+    { "between": ["mediteknia", "pranzeria-sorrento"], "metres": 800 },
+    { "between": ["mediteknia", "caari"], "metres": 940 },
+    { "between": ["pranzeria-sorrento", "caari"], "metres": 140 }
+  ],
   "restaurants": [
     {
       "id": "snellmania",
@@ -11,6 +58,7 @@
         "en": "Snellmania"
       },
       "websiteUrl": "https://www.compass-group.fi/ravintolat-ja-ruokalistat/foodco/kaupungit/kuopio/ita-suomen-yliopistosnellmania/",
+      "location": { "lat": 62.8919, "lon": 27.6354 },
       "languages": ["fi", "en"],
       "closures": [
         {
@@ -32,6 +80,7 @@
         "en": "Cafe Snellari"
       },
       "websiteUrl": "https://www.compass-group.fi/ravintolat-ja-ruokalistat/foodco/kaupungit/kuopio/cafe-snellari/",
+      "location": { "lat": 62.8919, "lon": 27.6354 },
       "languages": ["fi", "en"],
       "closures": [
         {
@@ -46,6 +95,15 @@
           "reason": {
             "fi": "Syysloma",
             "en": "Autumn break"
+          }
+        },
+        {
+          "kind": "seasonal",
+          "startsOn": "2026-12-11",
+          "endsOn": "2027-01-10",
+          "reason": {
+            "fi": "Joulutauko",
+            "en": "Christmas break"
           }
         }
       ],
@@ -62,6 +120,7 @@
         "en": "Canthia"
       },
       "websiteUrl": "https://www.compass-group.fi/ravintolat-ja-ruokalistat/foodco/kaupungit/kuopio/ita-suomen-yliopistocanthia/",
+      "location": { "lat": 62.8958, "lon": 27.6419 },
       "languages": ["fi", "en"],
       "closures": [
         {
@@ -92,6 +151,7 @@
         "en": "Tietoteknia"
       },
       "websiteUrl": "https://www.compass-group.fi/ravintolat-ja-ruokalistat/foodco/kaupungit/kuopio/tietoteknia/",
+      "location": { "lat": 62.8909, "lon": 27.6368 },
       "languages": ["fi", "en"],
       "closures": [],
       "source": {
@@ -107,6 +167,7 @@
         "en": "Hyvä Huomen Bioteknia"
       },
       "websiteUrl": "https://hyvahuomen.fi/bioteknia/",
+      "location": { "lat": 62.8900, "lon": 27.6307 },
       "languages": ["fi", "en"],
       "closures": [
         {
@@ -137,6 +198,7 @@
         "en": "Antell Round"
       },
       "websiteUrl": "https://antell.fi/lounas/kuopio/round/",
+      "location": { "lat": 62.8891, "lon": 27.6306 },
       "languages": ["fi", "en"],
       "closures": [
         {
@@ -158,6 +220,7 @@
         "en": "Antell Highway"
       },
       "websiteUrl": "https://antell.fi/lounas/kuopio/highway/",
+      "location": { "lat": 62.8904, "lon": 27.6404 },
       "languages": ["fi"],
       "closures": [
         {
@@ -179,6 +242,7 @@
         "en": "Mediteknia"
       },
       "websiteUrl": "https://www.compass-group.fi/ravintolat-ja-ruokalistat/foodco/kaupungit/kuopio/ita-suomen-yliopisto-mediteknia/",
+      "location": { "lat": 62.8961, "lon": 27.6399 },
       "languages": ["fi", "en"],
       "closures": [
         {
@@ -227,8 +291,37 @@
         "en": "Pranzeria Sorrento"
       },
       "websiteUrl": "https://www.sorrento.fi/pranzeria/",
+      "location": { "lat": 62.8930, "lon": 27.6463 },
       "languages": ["fi"],
-      "closures": [],
+      "closures": [
+        {
+          "kind": "exceptional",
+          "startsOn": "2026-12-24",
+          "endsOn": "2026-12-27",
+          "reason": {
+            "fi": "Joulu",
+            "en": "Christmas"
+          }
+        },
+        {
+          "kind": "exceptional",
+          "startsOn": "2027-01-01",
+          "endsOn": "2027-01-01",
+          "reason": {
+            "fi": "Uudenvuodenpäivä",
+            "en": "New Year's Day"
+          }
+        },
+        {
+          "kind": "exceptional",
+          "startsOn": "2027-01-06",
+          "endsOn": "2027-01-06",
+          "reason": {
+            "fi": "Loppiainen",
+            "en": "Epiphany"
+          }
+        }
+      ],
       "source": {
         "type": "pranzeria",
         "url": "https://www.sorrento.fi/pranzeria/"
@@ -242,12 +335,22 @@
         "en": "Caari"
       },
       "websiteUrl": "https://www.compass-group.fi/ravintolat-ja-ruokalistat/foodco/kaupungit/kuopio/caari/",
+      "location": { "lat": 62.8923, "lon": 27.6443 },
       "languages": ["fi"],
       "closures": [
         {
           "kind": "seasonal",
           "startsOn": "2026-06-09",
           "endsOn": "2026-08-09"
+        },
+        {
+          "kind": "seasonal",
+          "startsOn": "2026-12-23",
+          "endsOn": "2027-01-10",
+          "reason": {
+            "fi": "Joulutauko",
+            "en": "Christmas break"
+          }
         }
       ],
       "source": {

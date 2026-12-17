@@ -138,7 +138,7 @@ export function parseSorrento(
 }
 
 const dietToken = String.raw`(?:[A-ZÅÄÖ]{1,4}|Veg|VS|ILM)`;
-const dietsOnly = new RegExp(`^${dietToken}(?:\s*,\s*${dietToken})*$`);
+const dietsOnly = new RegExp(`^${dietToken}(?:\\s*,\\s*${dietToken})*$`);
 
 /**
  * Sorrento writes most dishes as "Salmone alla Mediterranea (Uunilohta
@@ -260,6 +260,11 @@ function isNote(value: string): boolean {
   return !/\p{Ll}/u.test(value) && /\p{Lu}{3,}/u.test(value);
 }
 
+const sorrentoTag = String.raw`(?:L|G|M|V|VG|VE|Veg|VS|ILM|A|\*)`;
+const onlyDietTags = new RegExp(
+  `^${sorrentoTag}(?:\\s*[,;]?\\s*${sorrentoTag})*$`
+);
+
 function normalizeSorrentoLines(values: string[]): string[] {
   const result: string[] = [];
   for (const raw of values) {
@@ -267,6 +272,12 @@ function normalizeSorrentoLines(values: string[]): string[] {
       .replace(/pyydet(?:t|)äessä\s+G/gi, "G")
       .replace(/\bmyös\s+G\b/gi, "G");
     if (!clean || isNote(clean)) continue;
+    // "Pollo alla Sarda (…)" with its "G, L" in a paragraph of its own:
+    // the tags belong to the dish above, not to a dish called "G".
+    if (onlyDietTags.test(clean) && result.length) {
+      result[result.length - 1] = `${result[result.length - 1]} ${clean}`;
+      continue;
+    }
     for (const line of splitFusedItems(clean).map(closeParenthesis)) {
       if (line && result[result.length - 1] !== line) result.push(line);
     }
